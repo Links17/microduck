@@ -622,26 +622,26 @@ async fn send_json(writer: &SharedSink, value: Value) -> Result<()> {
 /// One text frame from the signalling socket, skipping the control frames a
 /// WebSocket carries in band. `Ok(None)` is a clean close.
 async fn read_next_text(source: &mut WsSource) -> Result<Option<String>> {
-    loop {
-        match source.next().await {
-            Some(Ok(Message::Text(text))) => return Ok(Some(text.to_string())),
-            Some(Ok(Message::Binary(bytes))) => {
-                debug!(bytes = bytes.len(), "ignoring a binary signalling message");
-            }
-            Some(Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_))) => {}
-            Some(Ok(Message::Close(frame))) => {
+    while let Some(frame) = source.next().await {
+        match frame {
+            Ok(Message::Text(text)) => return Ok(Some(text.to_string())),
+            Ok(Message::Close(frame)) => {
                 debug!(?frame, "signalling socket closed by the robot");
                 return Ok(None);
             }
-            Some(Err(error)) => {
+            Ok(Message::Binary(bytes)) => {
+                debug!(bytes = bytes.len(), "ignoring a binary signalling message");
+            }
+            Ok(_) => {}
+            Err(error) => {
                 return Err(Error::with_code(
                     ErrorCode::TransportIo,
                     format!("signalling read failed: {error}"),
                 ));
             }
-            None => return Ok(None),
         }
     }
+    Ok(None)
 }
 
 // ── the signalling protocol, as a pure state machine ────────────────────────
@@ -1167,6 +1167,78 @@ mod tests {
             Some(Some(13))
         );
         assert_eq!(handshake.consumer_peer_id.as_deref(), Some("consumer-1"));
+    }
+
+    #[test]
+    fn a_second_welcome_and_a_late_list_are_ignored() {
+        let mut handshake = Handshake::default();
+        assert_eq!(
+            handshake
+                .on_message(SignallingMessage::Welcome {
+                    peer_id: Some("consumer-1".to_owned())
+                })
+                .unwrap(),
+            Step::SendList
+        );
+        assert_eq!(
+            handshake
+                .on_message(SignallingMessage::Welcome {
+                    peer_id: Some("consumer-2".to_owned())
+                })
+                .unwrap(),
+            Step::None
+        );
+        handshake
+            .on_message(SignallingMessage::List {
+                producers: vec![Producer {
+                    id: "producer-1".to_owned(),
+                    ..Producer::default()
+                }],
+            })
+            .unwrap();
+        assert_eq!(
+            handshake
+                .on_message(SignallingMessage::List { producers: vec![] })
+                .unwrap(),
+            Step::None
+        );
+        assert_eq!(handshake.consumer_peer_id.as_deref(), Some("consumer-1"));
+    }
+
+    #[test]
+    fn ice_end_and_unknown_messages_keep_their_meaning() {
+        let mut handshake = Handshake::default();
+        let candidate = IceCandidate {
+            candidate: "candidate:1".to_owned(),
+            sdp_mline_index: Some(0),
+            sdp_mid: Some("0".to_owned()),
+        };
+        assert_eq!(
+            handshake
+                .on_message(SignallingMessage::Ice {
+                    candidate: candidate.clone()
+                })
+                .unwrap(),
+            Step::RemoteIce { candidate }
+        );
+        assert_eq!(
+            handshake
+                .on_message(SignallingMessage::EndSession {
+                    reason: Some("done".to_owned())
+                })
+                .unwrap(),
+            Step::Ended {
+                reason: Some("done".to_owned())
+            }
+        );
+        assert_eq!(
+            handshake
+                .on_message(SignallingMessage::Unknown {
+                    kind: "peerStatusChanged".to_owned()
+                })
+                .unwrap(),
+            Step::None
+        );
     }
 
     #[test]

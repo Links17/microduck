@@ -11,14 +11,21 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use studio_robot::ControlTransport;
 use studio_robot::transport::WebRtcTransport;
+use tokio::io::AsyncWriteExt;
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, oneshot};
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::{WebSocketStream, accept_async};
 use webrtc::api::APIBuilder;
 use webrtc::api::media_engine::MediaEngine;
 use webrtc::data_channel::RTCDataChannel;
+use webrtc::peer_connection::RTCPeerConnection;
 use webrtc::peer_connection::configuration::RTCConfiguration;
+use webrtc::peer_connection::sdp::session_description::RTCSessionDescription;
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -125,7 +132,7 @@ async fn webrtc_crate_completes_dtls_and_sctp() {
     let _ = answerer.close().await;
 }
 
-async fn peer_connection() -> Arc<webrtc::peer_connection::RTCPeerConnection> {
+async fn peer_connection() -> Arc<RTCPeerConnection> {
     // No media is registered: this test is data-only, so the offer carries
     // just the application m-line and needs no codec match.
     let api = APIBuilder::new()
@@ -136,6 +143,392 @@ async fn peer_connection() -> Arc<webrtc::peer_connection::RTCPeerConnection> {
             .await
             .expect("create a peer connection"),
     )
+}
+
+async fn next_text(socket: &mut WebSocketStream<TcpStream>) -> Value {
+    loop {
+        let frame = socket
+            .next()
+            .await
+            .expect("a signalling frame")
+            .expect("a valid signalling frame");
+        if let Message::Text(text) = frame {
+            return serde_json::from_str(text.as_str()).expect("JSON signalling");
+        }
+    }
+}
+
+async fn next_answer(socket: &mut WebSocketStream<TcpStream>) -> Value {
+    loop {
+        let message = next_text(socket).await;
+        if message["type"] == "peer" && message.get("sdp").is_some() {
+            return message;
+        }
+    }
+}
+
+async fn send_json(socket: &mut WebSocketStream<TcpStream>, value: Value) {
+    socket
+        .send(Message::text(value.to_string()))
+        .await
+        .expect("send a signalling frame");
+}
+
+/// A local signalling server plus a real `webrtc` peer. This is the smallest
+/// honest check of [`WebRtcTransport::open`] that does not need a robot: it
+/// walks welcome, list, startSession, offer/answer, the control channel, and an
+/// `endSession` on the way out.
+#[tokio::test]
+async fn a_fake_signalling_server_completes_the_handshake() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut socket = accept_async(stream)
+            .await
+            .expect("accept a signalling client");
+
+        send_json(&mut socket, json!({"type": "peerStatusChanged"})).await;
+        socket
+            .send(Message::binary(b"ignored".to_vec()))
+            .await
+            .unwrap();
+        socket.send(Message::Ping(Vec::new().into())).await.unwrap();
+        send_json(
+            &mut socket,
+            json!({"type": "welcome", "peerId": "consumer-1"}),
+        )
+        .await;
+
+        let list = tokio::time::timeout(TIMEOUT, next_text(&mut socket))
+            .await
+            .expect("the client lists producers");
+        assert_eq!(list["type"], "list");
+        send_json(
+            &mut socket,
+            json!({
+                "type": "list",
+                "producers": [{
+                    "id": "producer-1",
+                    "meta": {"api_version": "28", "rotate": "0"}
+                }]
+            }),
+        )
+        .await;
+
+        let start = tokio::time::timeout(TIMEOUT, next_text(&mut socket))
+            .await
+            .expect("the client starts the session");
+        assert_eq!(start["type"], "startSession");
+        assert_eq!(start["peerId"], "producer-1");
+
+        send_json(
+            &mut socket,
+            json!({
+                "type": "peer",
+                "ice": {
+                    "candidate": "candidate:1 1 UDP 1 127.0.0.1 9 typ host",
+                    "sdpMLineIndex": 0,
+                    "sdpMid": "0"
+                }
+            }),
+        )
+        .await;
+
+        let robot = peer_connection().await;
+        let control = robot
+            .create_data_channel("control", None)
+            .await
+            .expect("create the robot's control channel");
+        let (open_tx, open_rx) = oneshot::channel();
+        control.on_open(Box::new(move || {
+            Box::pin(async move {
+                let _ = open_tx.send(());
+            })
+        }));
+        let (message_tx, mut message_rx) = mpsc::unbounded_channel::<String>();
+        control.on_message(Box::new(move |message| {
+            let message_tx = message_tx.clone();
+            Box::pin(async move {
+                let _ = message_tx.send(String::from_utf8_lossy(&message.data).into_owned());
+            })
+        }));
+
+        let offer = robot.create_offer(None).await.expect("create an offer");
+        robot
+            .set_local_description(offer)
+            .await
+            .expect("set the offer as local");
+        let mut gathering = robot.gathering_complete_promise().await;
+        let _ = tokio::time::timeout(TIMEOUT, gathering.recv())
+            .await
+            .expect("ICE gathering to finish");
+        let offer = robot
+            .local_description()
+            .await
+            .expect("a local offer after gathering");
+
+        send_json(
+            &mut socket,
+            json!({
+                "type": "sessionStarted",
+                "peerId": "producer-1",
+                "sessionId": "s-1"
+            }),
+        )
+        .await;
+        send_json(
+            &mut socket,
+            json!({
+                "type": "peer",
+                "sessionId": "s-1",
+                "sdp": {"type": "offer", "sdp": offer.sdp}
+            }),
+        )
+        .await;
+
+        let answer = tokio::time::timeout(TIMEOUT, next_answer(&mut socket))
+            .await
+            .expect("the client answers the offer");
+        let answer = RTCSessionDescription::answer(
+            answer["sdp"]["sdp"]
+                .as_str()
+                .expect("an SDP answer")
+                .to_owned(),
+        )
+        .expect("parse the answer");
+        robot
+            .set_remote_description(answer)
+            .await
+            .expect("accept the answer");
+
+        tokio::time::timeout(TIMEOUT, open_rx)
+            .await
+            .expect("the robot's control channel to open")
+            .expect("the open handler to run");
+
+        let hello = tokio::time::timeout(TIMEOUT, message_rx.recv())
+            .await
+            .expect("the client's first message")
+            .expect("the message handler to run");
+        assert_eq!(hello, "hello");
+        control.send_text("world").await.expect("send a reply");
+
+        let done = tokio::time::timeout(TIMEOUT, message_rx.recv())
+            .await
+            .expect("the client's acknowledgement")
+            .expect("the message handler to run");
+        assert_eq!(done, "done");
+
+        send_json(&mut socket, json!({"type": "peerStatusChanged"})).await;
+        send_json(&mut socket, json!({"type": "endSession", "reason": "done"})).await;
+        while socket.next().await.is_some() {}
+        let _ = robot.close().await;
+    });
+
+    let mut transport = WebRtcTransport::new(format!("ws://{address}"));
+    let session = tokio::time::timeout(TIMEOUT, transport.open())
+        .await
+        .expect("the handshake completes within ten seconds")
+        .expect("complete the handshake");
+    assert_eq!(session.peer_id.as_deref(), Some("consumer-1"));
+    assert_eq!(session.api_version, Some(28));
+    assert_eq!(session.rotate, Some(0));
+
+    transport.send("hello").await.expect("send a control line");
+    let world = tokio::time::timeout(TIMEOUT, transport.recv())
+        .await
+        .expect("the robot's reply")
+        .expect("read the control line")
+        .expect("a reply");
+    assert_eq!(world, "world");
+    transport.send("done").await.expect("acknowledge the reply");
+    let closed = tokio::time::timeout(TIMEOUT, transport.recv())
+        .await
+        .expect("the session to end")
+        .expect("read the close");
+    assert_eq!(closed, None);
+
+    transport.close().await.expect("close the transport");
+    server.await.expect("the signalling server");
+}
+
+/// An `endSession` before negotiation is a closed transport, not a timeout.
+#[tokio::test]
+async fn signalling_end_before_negotiation_is_a_closed_transport() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut socket = accept_async(stream)
+            .await
+            .expect("accept a signalling client");
+        send_json(
+            &mut socket,
+            json!({"type": "welcome", "peerId": "consumer-1"}),
+        )
+        .await;
+        let list = tokio::time::timeout(TIMEOUT, next_text(&mut socket))
+            .await
+            .expect("the client lists producers");
+        assert_eq!(list["type"], "list");
+        send_json(
+            &mut socket,
+            json!({"type": "endSession", "reason": "maintenance"}),
+        )
+        .await;
+        let _ = socket.close(None).await;
+    });
+
+    let mut transport = WebRtcTransport::new(format!("ws://{address}"));
+    let error = transport.open().await.expect_err("the handshake must fail");
+    assert_eq!(error.code(), studio_core::ErrorCode::TransportClosed);
+    assert!(error.to_string().contains("maintenance"));
+    server.await.expect("the signalling server");
+}
+
+#[tokio::test]
+async fn a_refused_signalling_connection_is_a_transport_error() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    drop(listener);
+
+    let mut transport = WebRtcTransport::new(format!("ws://{address}"));
+    let error = transport.open().await.expect_err("connect must fail");
+    assert_eq!(error.code(), studio_core::ErrorCode::TransportIo);
+}
+
+#[tokio::test]
+async fn signalling_end_while_waiting_for_control_fails_the_open() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut socket = accept_async(stream)
+            .await
+            .expect("accept a signalling client");
+        send_json(
+            &mut socket,
+            json!({"type": "welcome", "peerId": "consumer-1"}),
+        )
+        .await;
+        let list = tokio::time::timeout(TIMEOUT, next_text(&mut socket))
+            .await
+            .expect("the client lists producers");
+        assert_eq!(list["type"], "list");
+        send_json(
+            &mut socket,
+            json!({
+                "type": "list",
+                "producers": [{"id": "producer-1", "meta": {"api_version": 28}}]
+            }),
+        )
+        .await;
+        let start = tokio::time::timeout(TIMEOUT, next_text(&mut socket))
+            .await
+            .expect("the client starts the session");
+        assert_eq!(start["type"], "startSession");
+
+        let robot = peer_connection().await;
+        let _video = robot
+            .create_data_channel("video", None)
+            .await
+            .expect("create a channel that is not control");
+        let offer = robot.create_offer(None).await.expect("create an offer");
+        robot
+            .set_local_description(offer)
+            .await
+            .expect("set the offer as local");
+        let mut gathering = robot.gathering_complete_promise().await;
+        let _ = tokio::time::timeout(TIMEOUT, gathering.recv())
+            .await
+            .expect("ICE gathering to finish");
+        let offer = robot
+            .local_description()
+            .await
+            .expect("a local offer after gathering");
+
+        send_json(
+            &mut socket,
+            json!({
+                "type": "sessionStarted",
+                "peerId": "producer-1",
+                "sessionId": "s-1"
+            }),
+        )
+        .await;
+        send_json(
+            &mut socket,
+            json!({
+                "type": "peer",
+                "sessionId": "s-1",
+                "sdp": {"type": "offer", "sdp": offer.sdp}
+            }),
+        )
+        .await;
+
+        let answer = tokio::time::timeout(TIMEOUT, next_answer(&mut socket))
+            .await
+            .expect("the client answers the offer");
+        let answer = RTCSessionDescription::answer(
+            answer["sdp"]["sdp"]
+                .as_str()
+                .expect("an SDP answer")
+                .to_owned(),
+        )
+        .expect("parse the answer");
+        robot
+            .set_remote_description(answer)
+            .await
+            .expect("accept the answer");
+
+        send_json(
+            &mut socket,
+            json!({"type": "endSession", "reason": "no control channel"}),
+        )
+        .await;
+        let _ = socket.close(None).await;
+        let _ = robot.close().await;
+    });
+
+    let mut transport = WebRtcTransport::new(format!("ws://{address}"));
+    let error = transport
+        .open()
+        .await
+        .expect_err("the open must fail without a control channel");
+    assert_eq!(error.code(), studio_core::ErrorCode::TransportClosed);
+    assert!(
+        error
+            .to_string()
+            .contains("before the control channel opened")
+    );
+    server.await.expect("the signalling server");
+}
+
+#[tokio::test]
+async fn a_signalling_socket_that_drops_is_a_transport_error() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut socket = accept_async(stream)
+            .await
+            .expect("accept a signalling client");
+        send_json(
+            &mut socket,
+            json!({"type": "welcome", "peerId": "consumer-1"}),
+        )
+        .await;
+        let _ = socket.get_mut().shutdown().await;
+    });
+
+    let mut transport = WebRtcTransport::new(format!("ws://{address}"));
+    let error = transport
+        .open()
+        .await
+        .expect_err("the dropped socket must fail");
+    assert_eq!(error.code(), studio_core::ErrorCode::TransportIo);
+    server.await.expect("the signalling server");
 }
 
 /// Open a real session, ask for `system.info`, and read the reply.
