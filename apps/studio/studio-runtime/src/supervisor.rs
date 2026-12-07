@@ -1,0 +1,476 @@
+//! Supervise one runtime sidecar process.
+//!
+//! The studio starts a `duck-body`/training sidecar and needs four things from
+//! it: a port nobody else is using, a health signal, bounded logs, and a
+//! guarantee that stopping the panel stops the whole process tree. The child is
+//! put in its own process group so a helper it spawns cannot outlive it, and a
+//! crash loops only within a restart budget.
+//!
+//! The supervisor is synchronous. The Tauri shell already owns an async
+//! runtime; a process that is polled and slept on is simpler to test and does
+//! not tie the adapter to tokio.
+
+use std::collections::VecDeque;
+use std::io::{BufRead, BufReader, Read};
+use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use studio_core::{Error, ErrorCode, Result};
+use tracing::{info, warn};
+
+/// What to launch. `{port}` in any argument is replaced with the reserved port.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LaunchSpec {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+    pub port: Option<u16>,
+}
+
+impl LaunchSpec {
+    pub fn new(program: impl Into<PathBuf>) -> Self {
+        Self {
+            program: program.into(),
+            args: Vec::new(),
+            env: Vec::new(),
+            port: None,
+        }
+    }
+
+    pub fn arg(mut self, arg: impl Into<String>) -> Self {
+        self.args.push(arg.into());
+        self
+    }
+
+    pub fn env(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
+        self.env.push((key.into(), value.into()));
+        self
+    }
+
+    pub fn port(mut self, port: u16) -> Self {
+        self.port = Some(port);
+        self
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SupervisorConfig {
+    pub log_lines: usize,
+    pub max_restarts: u32,
+    pub restart_window: Duration,
+    pub health_timeout: Duration,
+    pub stop_grace: Duration,
+    pub ready_timeout: Duration,
+}
+
+impl Default for SupervisorConfig {
+    fn default() -> Self {
+        Self {
+            log_lines: 2_000,
+            max_restarts: 3,
+            restart_window: Duration::from_secs(60),
+            health_timeout: Duration::from_millis(500),
+            stop_grace: Duration::from_secs(2),
+            ready_timeout: Duration::from_secs(10),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Status {
+    Stopped,
+    Running,
+    Failed,
+}
+
+pub struct Supervisor {
+    spec: LaunchSpec,
+    config: SupervisorConfig,
+    port: u16,
+    child: Option<Child>,
+    status: Status,
+    last_exit: Option<ExitStatus>,
+    started_at: Option<Instant>,
+    restarts: VecDeque<Instant>,
+    logs: Arc<Mutex<VecDeque<String>>>,
+}
+
+impl Supervisor {
+    /// Reserve a port (unless the spec names one) and prepare to launch.
+    pub fn new(spec: LaunchSpec, config: SupervisorConfig) -> Result<Self> {
+        let port = match spec.port {
+            Some(port) => port,
+            None => reserve_port()?,
+        };
+        Ok(Self {
+            spec,
+            config: SupervisorConfig {
+                log_lines: config.log_lines.max(1),
+                ..config
+            },
+            port,
+            child: None,
+            status: Status::Stopped,
+            last_exit: None,
+            started_at: None,
+            restarts: VecDeque::new(),
+            logs: Arc::new(Mutex::new(VecDeque::new())),
+        })
+    }
+
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    pub fn status(&self) -> Status {
+        self.status
+    }
+
+    pub fn last_exit(&self) -> Option<ExitStatus> {
+        self.last_exit
+    }
+
+    pub fn started_at(&self) -> Option<Instant> {
+        self.started_at
+    }
+
+    /// Start the sidecar. Idempotent while it is running.
+    pub fn start(&mut self) -> Result<u16> {
+        if self.child.is_some() {
+            return Ok(self.port);
+        }
+        self.restarts.clear();
+        self.spawn()
+    }
+
+    /// Wait until the sidecar's port accepts a connection.
+    pub fn wait_ready(&mut self) -> Result<u16> {
+        let deadline = Instant::now() + self.config.ready_timeout;
+        loop {
+            if self.health() {
+                self.status = Status::Running;
+                return Ok(self.port);
+            }
+            self.poll()?;
+            if matches!(self.status, Status::Failed | Status::Stopped) {
+                return Err(launch_error(format!(
+                    "sidecar did not become ready: {:?}",
+                    self.last_exit
+                )));
+            }
+            if Instant::now() >= deadline {
+                return Err(launch_error("sidecar readiness timed out"));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// One TCP connect to the reserved port.
+    pub fn health(&self) -> bool {
+        let address = std::net::SocketAddr::from(([127, 0, 0, 1], self.port));
+        TcpStream::connect_timeout(&address, self.config.health_timeout).is_ok()
+    }
+
+    /// Reap a finished child and restart it while the budget allows.
+    pub fn poll(&mut self) -> Result<Status> {
+        let exit = {
+            let Some(child) = self.child.as_mut() else {
+                return Ok(self.status);
+            };
+            match child
+                .try_wait()
+                .map_err(|error| launch_error(format!("waiting for the sidecar: {error}")))?
+            {
+                Some(exit) => exit,
+                None => {
+                    if self.status != Status::Running {
+                        self.status = Status::Running;
+                    }
+                    return Ok(self.status);
+                }
+            }
+        };
+
+        self.last_exit = Some(exit);
+        self.child = None;
+        let now = Instant::now();
+        while self
+            .restarts
+            .front()
+            .is_some_and(|started| now.duration_since(*started) > self.config.restart_window)
+        {
+            self.restarts.pop_front();
+        }
+
+        if exit.success() {
+            self.status = Status::Stopped;
+            return Ok(self.status);
+        }
+        if (self.restarts.len() as u32) < self.config.max_restarts {
+            self.restarts.push_back(now);
+            warn!(?exit, port = self.port, "sidecar exited; restarting");
+            self.spawn()?;
+            return Ok(self.status);
+        }
+        self.status = Status::Failed;
+        warn!(?exit, port = self.port, "sidecar restart budget exhausted");
+        Ok(self.status)
+    }
+
+    /// SIGTERM the process group, then SIGKILL after the grace period.
+    pub fn stop(&mut self) -> Result<()> {
+        self.restarts.clear();
+        let Some(mut child) = self.child.take() else {
+            self.status = Status::Stopped;
+            return Ok(());
+        };
+        info!(port = self.port, pid = child.id(), "stopping the sidecar");
+        #[cfg(unix)]
+        signal_group(&child, libc::SIGTERM);
+        #[cfg(not(unix))]
+        let _ = child.kill();
+        let deadline = Instant::now() + self.config.stop_grace;
+        while Instant::now() < deadline {
+            if child
+                .try_wait()
+                .map_err(|error| launch_error(format!("waiting for the sidecar: {error}")))?
+                .is_some()
+            {
+                self.status = Status::Stopped;
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        #[cfg(unix)]
+        signal_group(&child, libc::SIGKILL);
+        let _ = child.kill();
+        let _ = child.wait();
+        self.status = Status::Stopped;
+        Ok(())
+    }
+
+    /// A snapshot of the bounded stdout/stderr ring.
+    pub fn logs(&self) -> Vec<String> {
+        self.logs
+            .lock()
+            .map(|logs| logs.iter().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    fn spawn(&mut self) -> Result<u16> {
+        let port = self.port.to_string();
+        let args: Vec<String> = self
+            .spec
+            .args
+            .iter()
+            .map(|arg| arg.replace("{port}", &port))
+            .collect();
+        let mut command = Command::new(&self.spec.program);
+        command
+            .args(&args)
+            .envs(self.spec.env.iter().map(|(key, value)| (key, value)))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            command.process_group(0);
+        }
+
+        let mut child = command.spawn().map_err(|error| {
+            launch_error(format!("starting {}: {error}", self.spec.program.display()))
+        })?;
+        if let Some(stdout) = child.stdout.take() {
+            spawn_log_reader(stdout, "out", self.logs.clone(), self.config.log_lines);
+        }
+        if let Some(stderr) = child.stderr.take() {
+            spawn_log_reader(stderr, "err", self.logs.clone(), self.config.log_lines);
+        }
+        info!(
+            program = %self.spec.program.display(),
+            port = self.port,
+            pid = child.id(),
+            "sidecar started"
+        );
+        self.child = Some(child);
+        self.status = Status::Running;
+        self.started_at = Some(Instant::now());
+        Ok(self.port)
+    }
+}
+
+impl Drop for Supervisor {
+    fn drop(&mut self) {
+        let _ = self.stop();
+    }
+}
+
+fn reserve_port() -> Result<u16> {
+    let listener = TcpListener::bind(("127.0.0.1", 0))
+        .map_err(|error| launch_error(format!("reserving a sidecar port: {error}")))?;
+    let port = listener
+        .local_addr()
+        .map_err(|error| launch_error(format!("reading the reserved port: {error}")))?
+        .port();
+    drop(listener);
+    Ok(port)
+}
+
+fn spawn_log_reader(
+    stream: impl Read + Send + 'static,
+    label: &'static str,
+    logs: Arc<Mutex<VecDeque<String>>>,
+    capacity: usize,
+) {
+    std::thread::spawn(move || {
+        for line in BufReader::new(stream)
+            .lines()
+            .map_while(std::result::Result::ok)
+        {
+            let entry = format!("{label} {line}");
+            if let Ok(mut logs) = logs.lock() {
+                if logs.len() >= capacity {
+                    logs.pop_front();
+                }
+                logs.push_back(entry);
+            }
+        }
+    });
+}
+
+#[cfg(unix)]
+fn signal_group(child: &Child, signal: i32) {
+    // The child was spawned with its own process group, so its pid is the pgid.
+    unsafe {
+        libc::kill(-(child.id() as i32), signal);
+    }
+}
+
+fn launch_error(message: impl Into<String>) -> Error {
+    Error::with_code(ErrorCode::RuntimeLaunch, message.into())
+}
+
+#[cfg(test)]
+#[cfg(unix)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+
+    fn build_sidecar() -> (tempfile::TempDir, PathBuf) {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("sidecar.rs");
+        std::fs::write(
+            &source,
+            r#"
+use std::net::TcpListener;
+fn main() {
+    let port: u16 = std::env::args().nth(1).expect("a port").parse().expect("a number");
+    let listener = TcpListener::bind(("127.0.0.1", port)).expect("bind");
+    println!("ready on {port}");
+    for stream in listener.incoming() {
+        drop(stream);
+    }
+}
+"#,
+        )
+        .unwrap();
+        let program = directory.path().join("sidecar");
+        let status = Command::new("rustc")
+            .arg("--edition=2021")
+            .arg("-o")
+            .arg(&program)
+            .arg(&source)
+            .status()
+            .expect("rustc");
+        assert!(status.success(), "the test sidecar did not compile");
+        (directory, program)
+    }
+
+    fn wait_for_log(supervisor: &Supervisor, needle: &str) {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline {
+            if supervisor.logs().iter().any(|line| line.contains(needle)) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("no log line contained {needle}: {:?}", supervisor.logs());
+    }
+
+    #[test]
+    fn a_sidecar_becomes_healthy_keeps_its_logs_and_stops() {
+        let (_directory, program) = build_sidecar();
+        let spec = LaunchSpec::new(program).arg("{port}");
+        let mut supervisor = Supervisor::new(
+            spec,
+            SupervisorConfig {
+                max_restarts: 0,
+                ..SupervisorConfig::default()
+            },
+        )
+        .unwrap();
+
+        let port = supervisor.start().unwrap();
+        assert!(port > 0);
+        supervisor.wait_ready().unwrap();
+        assert!(supervisor.health());
+        wait_for_log(&supervisor, "ready on");
+
+        supervisor.stop().unwrap();
+        assert_eq!(supervisor.status(), Status::Stopped);
+        assert!(!supervisor.health());
+    }
+
+    #[test]
+    fn a_failing_sidecar_is_restarted_then_reported_failed() {
+        let spec = LaunchSpec::new("/bin/sh").arg("-c").arg("exit 7");
+        let mut supervisor = Supervisor::new(
+            spec,
+            SupervisorConfig {
+                max_restarts: 1,
+                restart_window: Duration::from_secs(5),
+                ..SupervisorConfig::default()
+            },
+        )
+        .unwrap();
+        supervisor.start().unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut restarted = false;
+        while Instant::now() < deadline {
+            let status = supervisor.poll().unwrap();
+            if status == Status::Failed {
+                break;
+            }
+            if supervisor.last_exit().is_some() && status == Status::Running {
+                restarted = true;
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+
+        assert!(restarted, "the first failure should restart once");
+        assert_eq!(supervisor.status(), Status::Failed);
+        assert_eq!(supervisor.last_exit().unwrap().code(), Some(7));
+    }
+
+    #[test]
+    fn the_reserved_port_is_bindable_before_launch() {
+        let spec = LaunchSpec::new("/bin/true");
+        let supervisor = Supervisor::new(spec, SupervisorConfig::default()).unwrap();
+        let listener = TcpListener::bind(("127.0.0.1", supervisor.port()));
+        assert!(listener.is_ok(), "the reserved port is not bindable");
+    }
+
+    #[test]
+    fn stopping_before_launch_is_a_no_op() {
+        let spec = LaunchSpec::new("/bin/true");
+        let mut supervisor = Supervisor::new(spec, SupervisorConfig::default()).unwrap();
+        supervisor.stop().unwrap();
+        assert_eq!(supervisor.status(), Status::Stopped);
+    }
+}

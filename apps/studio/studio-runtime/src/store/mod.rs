@@ -12,12 +12,13 @@
 //! manifest value such as `../../etc/passwd` is rejected as a manifest error
 //! instead of escaping the store root.
 
+use std::collections::HashSet;
 use std::fs::{File, OpenOptions};
-use std::io::{ErrorKind, Read, Write};
+use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use fs2::FileExt;
 use sha2::{Digest, Sha256};
 use studio_core::{Error, ErrorCode, Result};
 use tracing::debug;
@@ -30,7 +31,8 @@ pub struct Store {
     root: PathBuf,
     /// One writer for an install that spans several components. Clones share
     /// the lock, so two installers in this process cannot interleave their
-    /// rollbacks. A cross-process lock is still a W4 concern.
+    /// rollbacks. [`Store::lock`] also takes an exclusive file lock, which is
+    /// what keeps a second process out.
     lock: Arc<Mutex<()>>,
 }
 
@@ -46,10 +48,41 @@ impl Store {
         })
     }
 
-    /// Take the single-writer lock for an install.
-    pub fn lock(&self) -> Result<MutexGuard<'_, ()>> {
-        self.lock.lock().map_err(|_| {
+    /// Take the single-writer lock for an install, in this process and across
+    /// processes. The file lock is released when the returned guard drops.
+    pub fn lock(&self) -> Result<StoreLock<'_>> {
+        let guard = self.lock.lock().map_err(|_| {
             Error::with_code(ErrorCode::RuntimeInstall, "component store lock poisoned")
+        })?;
+        let path = self.root.join(".lock");
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .map_err(|error| {
+                disk_error(format!(
+                    "opening the store lock {}: {error}",
+                    path.display()
+                ))
+            })?;
+        file.try_lock_exclusive().map_err(|error| {
+            if error.kind() == ErrorKind::WouldBlock {
+                Error::with_code(
+                    ErrorCode::RuntimeInstall,
+                    format!(
+                        "another install is using the component store under {}",
+                        self.root.display()
+                    ),
+                )
+            } else {
+                disk_error(format!("locking {}: {error}", path.display()))
+            }
+        })?;
+        Ok(StoreLock {
+            _guard: guard,
+            file,
         })
     }
 
@@ -109,44 +142,123 @@ impl Store {
 
     /// Begin a streaming, verified write. The returned [`Upload`] hashes and
     /// counts as it writes; call [`Upload::finish`] to verify and publish it.
-    /// Dropping an unfinished upload removes the temporary file.
+    ///
+    /// A partial left by an earlier attempt is resumed: its bytes are hashed
+    /// again and [`Upload::written`] seeds the caller's read offset. Dropping an
+    /// unfinished upload keeps that partial, because the next attempt can use
+    /// it; a checksum failure or an oversized body discards it.
     pub fn upload(&self, expected_size: u64, expected_sha256: &str) -> Result<Upload> {
         let expected_sha256 = normalize_digest(expected_sha256)?;
         let destination = self.root.join(&expected_sha256);
-        let (temp_path, file) = self.create_temp(&expected_sha256)?;
+        let partial_path = self.root.join(format!(".partial-{expected_sha256}"));
+        let (file, written, hasher) = self.resume_or_create(&partial_path, expected_size)?;
         Ok(Upload {
             file: Some(file),
-            temp_path,
+            partial_path,
             destination,
             expected_size,
             expected_sha256,
-            hasher: Some(Sha256::new()),
-            written: 0,
+            hasher: Some(hasher),
+            written,
             committed: false,
+            discard: false,
         })
     }
 
-    fn create_temp(&self, digest: &str) -> Result<(PathBuf, File)> {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        for _ in 0..16 {
-            let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
-            let name = format!(".tmp-{}-{sequence}-{}", std::process::id(), &digest[..8]);
-            let path = self.root.join(name);
-            match OpenOptions::new().write(true).create_new(true).open(&path) {
-                Ok(file) => return Ok((path, file)),
-                Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
-                Err(error) => {
-                    return Err(disk_error(format!(
-                        "creating a temporary file in {}: {error}",
-                        self.root.display()
-                    )));
+    fn resume_or_create(&self, path: &Path, expected_size: u64) -> Result<(File, u64, Sha256)> {
+        match OpenOptions::new().read(true).write(true).open(path) {
+            Ok(mut file) => {
+                let length = file
+                    .metadata()
+                    .map_err(|error| disk_error(format!("reading {}: {error}", path.display())))?
+                    .len();
+                if length > expected_size {
+                    drop(file);
+                    std::fs::remove_file(path).map_err(|error| {
+                        disk_error(format!("discarding {}: {error}", path.display()))
+                    })?;
+                    return self.create_partial(path);
                 }
+                let mut hasher = Sha256::new();
+                let mut buffer = vec![0u8; IO_CHUNK];
+                loop {
+                    let read = file.read(&mut buffer).map_err(|error| {
+                        disk_error(format!("resuming {}: {error}", path.display()))
+                    })?;
+                    if read == 0 {
+                        break;
+                    }
+                    hasher.update(&buffer[..read]);
+                }
+                file.seek(SeekFrom::End(0))
+                    .map_err(|error| disk_error(format!("resuming {}: {error}", path.display())))?;
+                debug!(path = %path.display(), length, "resuming a partial component");
+                Ok((file, length, hasher))
             }
+            Err(error) if error.kind() == ErrorKind::NotFound => self.create_partial(path),
+            Err(error) => Err(disk_error(format!(
+                "opening the partial component {}: {error}",
+                path.display()
+            ))),
         }
-        Err(disk_error(format!(
-            "could not allocate a unique temporary file in {}",
-            self.root.display()
-        )))
+    }
+
+    fn create_partial(&self, path: &Path) -> Result<(File, u64, Sha256)> {
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .map_err(|error| {
+                disk_error(format!(
+                    "creating the partial component {}: {error}",
+                    path.display()
+                ))
+            })?;
+        Ok((file, 0, Sha256::new()))
+    }
+
+    /// Remove every stored object whose digest is not in `keep`.
+    ///
+    /// Hidden entries are left alone: `.lock` is the store's writer lock and
+    /// `.partial-*` files are resumable downloads. The caller chooses the keep
+    /// set (for example the current and previous manifest revisions).
+    pub fn gc(&self, keep: &[&str]) -> Result<Vec<PathBuf>> {
+        let _writer = self.lock()?;
+        let keep: HashSet<String> = keep
+            .iter()
+            .map(|digest| normalize_digest(digest))
+            .collect::<Result<_>>()?;
+        let mut removed = Vec::new();
+        for entry in std::fs::read_dir(&self.root)
+            .map_err(|error| disk_error(format!("reading {}: {error}", self.root.display())))?
+        {
+            let entry = entry
+                .map_err(|error| disk_error(format!("reading {}: {error}", self.root.display())))?;
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') || keep.contains(&name) {
+                continue;
+            }
+            let path = entry.path();
+            std::fs::remove_file(&path)
+                .map_err(|error| disk_error(format!("removing {}: {error}", path.display())))?;
+            debug!(path = %path.display(), "removed a stale runtime component");
+            removed.push(path);
+        }
+        Ok(removed)
+    }
+}
+
+/// The store's single-writer guard: a process mutex and an exclusive file
+/// lock. Both are released when this drops.
+#[derive(Debug)]
+pub struct StoreLock<'a> {
+    _guard: MutexGuard<'a, ()>,
+    file: File,
+}
+
+impl Drop for StoreLock<'_> {
+    fn drop(&mut self) {
+        let _ = FileExt::unlock(&self.file);
     }
 }
 
@@ -162,19 +274,22 @@ pub struct Stored {
 
 /// A streaming write that verifies before publishing.
 ///
-/// The body is written to a temporary file in the store root (the same
-/// filesystem as the destination, which is what makes the final rename atomic)
-/// while the SHA-256 and byte count are updated. [`Upload::finish`] refuses a
-/// short, long or corrupt body and leaves the destination untouched.
+/// The body is written to a deterministic partial file in the store root (the
+/// same filesystem as the destination, which is what makes the final publish
+/// atomic) while SHA-256 and the byte count are updated. [`Upload::finish`]
+/// refuses a short, long or corrupt body and leaves the destination untouched.
+/// A partial left by a failed transfer is kept so the next attempt resumes at
+/// [`Upload::written`]; only a corrupt or oversized body discards it.
 pub struct Upload {
     file: Option<File>,
-    temp_path: PathBuf,
+    partial_path: PathBuf,
     destination: PathBuf,
     expected_size: u64,
     expected_sha256: String,
     hasher: Option<Sha256>,
     written: u64,
     committed: bool,
+    discard: bool,
 }
 
 impl Upload {
@@ -185,6 +300,7 @@ impl Upload {
         }
         let written = self.written.saturating_add(bytes.len() as u64);
         if written > self.expected_size {
+            self.discard = true;
             return Err(checksum_error(format!(
                 "component is larger than the manifest allows: {written} bytes exceeds {}",
                 self.expected_size
@@ -203,7 +319,7 @@ impl Upload {
         Ok(())
     }
 
-    /// Bytes written so far.
+    /// Bytes written so far, including bytes resumed from an earlier attempt.
     pub fn written(&self) -> u64 {
         self.written
     }
@@ -225,6 +341,7 @@ impl Upload {
         drop(file);
 
         if self.written != self.expected_size {
+            self.discard = true;
             return Err(checksum_error(format!(
                 "component size mismatch: expected {} bytes, wrote {}",
                 self.expected_size, self.written
@@ -235,6 +352,7 @@ impl Upload {
         };
         let actual = hex_digest(&hasher.finalize());
         if !actual.eq_ignore_ascii_case(&self.expected_sha256) {
+            self.discard = true;
             return Err(checksum_error(format!(
                 "component sha256 mismatch: expected {}, wrote {actual}",
                 self.expected_sha256
@@ -244,7 +362,7 @@ impl Upload {
     }
 
     fn publish(mut self) -> Result<Stored> {
-        match std::fs::hard_link(&self.temp_path, &self.destination) {
+        match std::fs::hard_link(&self.partial_path, &self.destination) {
             Ok(()) => Ok(self.published(true, "component stored")),
             Err(error) if error.kind() == ErrorKind::AlreadyExists => {
                 Ok(self.published(false, "component already present in the store"))
@@ -257,14 +375,17 @@ impl Upload {
     }
 
     fn published(&mut self, created: bool, message: &str) -> Stored {
-        self.committed = true;
-        if let Err(error) = std::fs::remove_file(&self.temp_path) {
-            self.committed = false;
-            tracing::warn!(
-                path = %self.temp_path.display(),
-                error = %error,
-                "could not remove a published temporary file"
-            );
+        match std::fs::remove_file(&self.partial_path) {
+            Ok(()) => self.committed = true,
+            Err(error) if error.kind() == ErrorKind::NotFound => self.committed = true,
+            Err(error) => {
+                self.discard = true;
+                tracing::warn!(
+                    path = %self.partial_path.display(),
+                    error = %error,
+                    "could not remove a published partial file"
+                );
+            }
         }
         debug!(digest = %self.expected_sha256, "{}", message);
         Stored {
@@ -276,16 +397,16 @@ impl Upload {
 
 impl Drop for Upload {
     fn drop(&mut self) {
-        if self.committed {
+        if self.committed || !self.discard {
             return;
         }
-        if let Err(error) = std::fs::remove_file(&self.temp_path)
+        if let Err(error) = std::fs::remove_file(&self.partial_path)
             && error.kind() != ErrorKind::NotFound
         {
             tracing::warn!(
-                path = %self.temp_path.display(),
+                path = %self.partial_path.display(),
                 error = %error,
-                "could not remove a partial component"
+                "could not discard a partial component"
             );
         }
     }
@@ -400,14 +521,40 @@ mod tests {
     }
 
     #[test]
-    fn an_unfinished_upload_removes_its_temporary_file() {
+    fn an_unfinished_upload_keeps_a_partial_that_the_next_attempt_resumes() {
         let (_directory, store) = open_store();
         let body = b"hello runtime".as_slice();
-        let mut upload = store.upload(body.len() as u64, &digest(body)).unwrap();
+        let digest = digest(body);
+        let mut upload = store.upload(body.len() as u64, &digest).unwrap();
         upload.write(&body[..4]).unwrap();
         drop(upload);
 
-        assert_store_is_empty(&store);
+        let partial = store.root().join(format!(".partial-{digest}"));
+        assert_eq!(std::fs::read(&partial).unwrap(), &body[..4]);
+
+        let mut resumed = store.upload(body.len() as u64, &digest).unwrap();
+        assert_eq!(resumed.written(), 4);
+        resumed.write(&body[4..]).unwrap();
+        resumed.finish().unwrap();
+
+        assert_eq!(store.read(&digest).unwrap(), body);
+        assert!(
+            !partial.exists(),
+            "the partial should be gone after publish"
+        );
+    }
+
+    #[test]
+    fn an_oversized_partial_is_discarded_before_resuming() {
+        let (_directory, store) = open_store();
+        let body = b"artifact".as_slice();
+        let digest = digest(body);
+        let partial = store.root().join(format!(".partial-{digest}"));
+        std::fs::write(&partial, b"much more than the manifest allows").unwrap();
+
+        let upload = store.upload(body.len() as u64, &digest).unwrap();
+        assert_eq!(upload.written(), 0);
+        assert_eq!(std::fs::read(&partial).unwrap().len(), 0);
     }
 
     #[test]
@@ -421,6 +568,7 @@ mod tests {
         let first_digest = digest.clone();
         let second_digest = digest.clone();
         let first_thread = std::thread::spawn(move || {
+            let _writer = first.lock().expect("first writer lock");
             let mut upload = first
                 .upload(body.len() as u64, &first_digest)
                 .expect("open the first upload");
@@ -428,6 +576,7 @@ mod tests {
             upload.finish().expect("publish the first body").created
         });
         let second_thread = std::thread::spawn(move || {
+            let _writer = second.lock().expect("second writer lock");
             let mut upload = second
                 .upload(body.len() as u64, &second_digest)
                 .expect("open the second upload");
@@ -446,7 +595,7 @@ mod tests {
         let leftovers: Vec<_> = std::fs::read_dir(store.root())
             .unwrap()
             .filter_map(|entry| entry.ok())
-            .filter(|entry| entry.file_name().to_string_lossy().starts_with(".tmp-"))
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with(".partial-"))
             .collect();
         assert!(
             leftovers.is_empty(),
@@ -463,5 +612,50 @@ mod tests {
             store.contains("not-a-digest").unwrap_err().code(),
             ErrorCode::RuntimeManifest
         );
+    }
+
+    #[test]
+    fn a_second_store_cannot_take_the_writer_lock() {
+        let (_directory, store) = open_store();
+        let first = store.lock().unwrap();
+        let other = Store::open(store.root()).unwrap();
+        let error = other.lock().unwrap_err();
+        assert_eq!(error.code(), ErrorCode::RuntimeInstall);
+        assert!(error.to_string().contains("another install"));
+
+        drop(first);
+        let _second = other.lock().unwrap();
+    }
+
+    #[test]
+    fn gc_removes_objects_outside_the_keep_set_and_leaves_hidden_files_alone() {
+        let (_directory, store) = open_store();
+        let kept = b"kept".as_slice();
+        let stale = b"stale".as_slice();
+        let kept_digest = digest(kept);
+        let stale_digest = digest(stale);
+        store
+            .put(Cursor::new(kept), kept.len() as u64, &kept_digest)
+            .unwrap();
+        store
+            .put(Cursor::new(stale), stale.len() as u64, &stale_digest)
+            .unwrap();
+        let partial = store.root().join(".partial-abcdef");
+        std::fs::write(&partial, b"unfinished").unwrap();
+
+        let removed = store.gc(&[&kept_digest]).unwrap();
+
+        assert_eq!(removed, [store.path(&stale_digest).unwrap()]);
+        assert!(store.contains(&kept_digest).unwrap());
+        assert!(!store.contains(&stale_digest).unwrap());
+        assert!(partial.exists());
+        assert!(store.root().join(".lock").exists());
+    }
+
+    #[test]
+    fn gc_rejects_a_keep_set_that_is_not_a_digest() {
+        let (_directory, store) = open_store();
+        let error = store.gc(&["../../etc/passwd"]).unwrap_err();
+        assert_eq!(error.code(), ErrorCode::RuntimeManifest);
     }
 }

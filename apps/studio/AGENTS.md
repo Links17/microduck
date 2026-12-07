@@ -92,10 +92,11 @@ apps/studio/
 ├── studio-runtime/           L1: on-demand Python runtime
 │   └── src/
 │       ├── manifest.rs       schema, platform, accelerator, component DAG
-│       ├── source/           HTTP range / local bundle (W4)
-│       ├── store/            SHA256 CAS, temp dir, atomic rename (W4)
-│       ├── install/          plan → resume → verify, single-flight (W4)
-│       └── supervisor/       process group, ports, logs, restart budget (W4)
+│       ├── source/           HTTP range + fake failure modes
+│       ├── disk.rs           free-space guard before a download
+│       ├── store/            SHA256 CAS, partial resume, file lock, GC
+│       ├── install/          plan → disk check → resume → verify, single-flight
+│       └── supervisor.rs     process group, port, health, logs, restart budget
 ├── studio-app/               L2: Tauri 2 + Leptos (W3)
 │   ├── src-tauri/            commands, app state, window, updater
 │   │   └── src/              session.rs, commands.rs, lib.rs

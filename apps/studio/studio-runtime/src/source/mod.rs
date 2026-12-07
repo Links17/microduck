@@ -28,6 +28,10 @@ use std::collections::HashMap;
 
 use studio_core::{Error, ErrorCode, Result};
 
+mod http;
+
+pub use http::{HttpSource, RetryPolicy};
+
 /// One readable runtime component, addressed by URL.
 pub trait Source {
     /// Read up to `buffer.len()` bytes starting at `offset` from `url`.

@@ -104,8 +104,26 @@ independently downloadable pieces:
 | `assets` | scenes, appearance meshes, official models | simulation |
 
 Versions follow `microduck_rl`'s `uv.lock`, never a floating resolve on the
-user's machine. Downloads resume, verify SHA256 before an atomic rename, and
-never leave a half-installed component marked installed.
+user's machine. The install path is one mechanism in `studio-runtime`:
+
+- `HttpSource` turns each read into a `Range` request, accepts a 206 at the
+  asked offset and discards the prefix of a 200, follows redirects with a hop
+  limit, retries 429/5xx with a bounded backoff, and reports the total from
+  `Content-Length` or a `Content-Range` probe.
+- The installer refuses a download that does not fit on disk before writing,
+  excluding components already in the store.
+- The store writes a deterministic `.partial-<sha256>`, hashes it again on a
+  later attempt and resumes from `Upload::written()`, verifies size and SHA256,
+  then publishes with a hard link. A `.lock` file plus an in-process mutex make
+  one writer across processes; `Store::gc` removes objects outside a caller's
+  keep set and leaves partials alone.
+- `Supervisor` starts a sidecar in its own process group, reserves a port,
+  probes it with TCP, keeps a bounded stdout/stderr ring, restarts a crash only
+  within a budget, and stops the group with SIGTERM then SIGKILL.
+
+A failed transfer never exposes a visible component. A partial is a hidden
+resume point, not an installed artifact.
+
 
 ## Simulation
 

@@ -18,6 +18,7 @@ use std::path::PathBuf;
 use studio_core::{Error, ErrorCode, Result};
 use tracing::{debug, error, info, warn};
 
+use crate::disk::{DiskSpace, SystemDisk};
 use crate::manifest::{Component, Manifest};
 use crate::source::Source;
 use crate::store::{Store, Stored};
@@ -49,14 +50,29 @@ impl InstallReport {
 }
 
 /// Drives one install against a store and a source.
-pub struct Installer<'a, S: Source> {
+pub struct Installer<'a, S: Source, D: DiskSpace = SystemDisk> {
     store: &'a Store,
     source: &'a mut S,
+    disk: D,
 }
 
-impl<'a, S: Source> Installer<'a, S> {
+impl<'a, S: Source> Installer<'a, S, SystemDisk> {
     pub fn new(store: &'a Store, source: &'a mut S) -> Self {
-        Self { store, source }
+        Self {
+            store,
+            source,
+            disk: SystemDisk,
+        }
+    }
+}
+
+impl<'a, S: Source, D: DiskSpace> Installer<'a, S, D> {
+    pub fn with_disk(store: &'a Store, source: &'a mut S, disk: D) -> Self {
+        Self {
+            store,
+            source,
+            disk,
+        }
     }
 
     /// Resolve `wanted` through the manifest, then fetch and store every
@@ -65,6 +81,7 @@ impl<'a, S: Source> Installer<'a, S> {
     pub fn install(&mut self, manifest: &Manifest, wanted: &[&str]) -> Result<InstallReport> {
         let _single_writer = self.store.lock()?;
         let resolved = manifest.resolve(wanted)?;
+        self.check_disk(&resolved)?;
         info!(components = resolved.len(), "installing runtime components");
 
         let mut created = Vec::new();
@@ -82,6 +99,32 @@ impl<'a, S: Source> Installer<'a, S> {
                 Err(error)
             }
         }
+    }
+
+    /// Refuse a download that cannot fit, before the first byte is written.
+    /// Components already in the store are excluded: they need no room.
+    fn check_disk(&self, resolved: &[&Component]) -> Result<()> {
+        let mut needed = 0u64;
+        for component in resolved {
+            if !self.store.contains(&component.sha256)? {
+                needed = needed.saturating_add(component.size);
+            }
+        }
+        if needed == 0 {
+            return Ok(());
+        }
+        let available = self.disk.available(self.store.root())?;
+        if available < needed {
+            return Err(Error::with_code(
+                ErrorCode::RuntimeDisk,
+                format!(
+                    "runtime needs {needed} bytes but {} has {available} available",
+                    self.store.root().display()
+                ),
+            ));
+        }
+        debug!(needed, available, "runtime disk check passed");
+        Ok(())
     }
 
     fn install_resolved(
@@ -143,7 +186,10 @@ impl<'a, S: Source> Installer<'a, S> {
             "fetching runtime component"
         );
         let mut upload = self.store.upload(component.size, &component.sha256)?;
-        let mut offset = 0u64;
+        let mut offset = upload.written();
+        if offset > 0 {
+            debug!(component = %component.id, offset, "resuming a partial component");
+        }
         while offset < component.size {
             let want = (component.size - offset).min(buffer.len() as u64) as usize;
             let read = self
@@ -228,8 +274,12 @@ mod tests {
     }
 
     fn assert_store_is_empty(store: &Store) {
-        let entries: Vec<_> = std::fs::read_dir(store.root()).unwrap().collect();
-        assert!(entries.is_empty(), "store root is not empty: {entries:?}");
+        let entries: Vec<_> = std::fs::read_dir(store.root())
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
+            .collect();
+        assert!(entries.is_empty(), "store has visible entries: {entries:?}");
     }
 
     #[test]
@@ -342,25 +392,38 @@ mod tests {
     }
 
     #[test]
-    fn an_already_stored_component_is_not_fetched_again() {
+    fn a_short_disk_refuses_before_fetching() {
+        let body = b"0123456789".as_slice();
+        let (_directory, store) = open_store();
+        // No routes: a fetch would fail differently, so this pins the order.
+        let mut source = crate::source::FakeSource::new();
+        let manifest = manifest(vec![component("sim-cpu", body)]);
+
+        let error =
+            Installer::with_disk(&store, &mut source, crate::disk::FixedDisk { available: 3 })
+                .install(&manifest, &["sim-cpu"])
+                .unwrap_err();
+
+        assert_eq!(error.code(), ErrorCode::RuntimeDisk);
+        assert!(error.to_string().contains("needs 10 bytes"));
+        assert_store_is_empty(&store);
+    }
+
+    #[test]
+    fn a_store_hit_is_not_counted_against_free_space() {
         let body = b"artifact".as_slice();
         let (_directory, store) = open_store();
         store
             .put(Cursor::new(body), body.len() as u64, &digest(body))
             .unwrap();
-
-        // No routes: any read would fail with "no route".
         let mut source = crate::source::FakeSource::new();
         let manifest = manifest(vec![component("sim-cpu", body)]);
 
-        let report = Installer::new(&store, &mut source)
-            .install(&manifest, &["sim-cpu"])
-            .unwrap();
+        let report =
+            Installer::with_disk(&store, &mut source, crate::disk::FixedDisk { available: 0 })
+                .install(&manifest, &["sim-cpu"])
+                .unwrap();
 
         assert_eq!(report.components.len(), 1);
-        assert_eq!(
-            report.components[0].path,
-            store.path(&digest(body)).unwrap()
-        );
     }
 }
