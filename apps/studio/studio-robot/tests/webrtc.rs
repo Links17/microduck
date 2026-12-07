@@ -29,6 +29,12 @@ use webrtc::peer_connection::sdp::session_description::RTCSessionDescription;
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 
+// `cargo test --workspace` can enable both rustls providers in one binary;
+// auto-selection then panics, so the tests pick one the same way `open` does.
+fn install_crypto_provider() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
 /// Two `webrtc` peers in one process, exchanging a reliable data channel.
 ///
 /// This proves the crate's ICE, DTLS and SCTP stacks complete a connection on
@@ -133,6 +139,7 @@ async fn webrtc_crate_completes_dtls_and_sctp() {
 }
 
 async fn peer_connection() -> Arc<RTCPeerConnection> {
+    install_crypto_provider();
     // No media is registered: this test is data-only, so the offer carries
     // just the application m-line and needs no codec match.
     let api = APIBuilder::new()

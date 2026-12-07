@@ -101,9 +101,22 @@ impl WebRtcTransport {
     }
 }
 
+/// Pin rustls to ring before the first DTLS handshake.
+///
+/// A workspace build can enable another crate's `aws-lc-rs` feature alongside
+/// `webrtc`'s `ring`, and rustls then refuses to choose.
+fn install_crypto_provider() {
+    use std::sync::Once;
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    });
+}
+
 #[async_trait]
 impl ControlTransport for WebRtcTransport {
     async fn open(&mut self) -> Result<SessionInfo> {
+        install_crypto_provider();
         // Idempotent: a second open replaces the first rather than leaking it.
         if self.control.is_some() {
             self.close().await?;
