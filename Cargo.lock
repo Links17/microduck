@@ -7588,6 +7588,7 @@ dependencies = [
  "async-trait",
  "duck-ipc-proto",
  "futures-util",
+ "rustls",
  "serde",
  "serde_json",
  "studio-core",
