@@ -1,8 +1,13 @@
 mod fake;
 mod unix;
 
+#[cfg(feature = "webrtc")]
+mod webrtc;
+
 pub use fake::{FakeHandle, FakeTransport};
 pub use unix::UnixTransport;
+#[cfg(feature = "webrtc")]
+pub use webrtc::WebRtcTransport;
 
 use async_trait::async_trait;
 use studio_core::Result;

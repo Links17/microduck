@@ -5,6 +5,12 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+# The WebRTC LAN transport is a spike until it has been proven against a robot.
+# Nothing in the app depends on it yet; `cargo check -p studio-robot --features webrtc`
+# is the way to build it.
+webrtc = ["dep:futures-util", "dep:tokio-tungstenite", "dep:webrtc"]
+
 [dependencies]
 studio-core = { path = "../studio-core" }
 async-trait = { workspace = true }
@@ -12,6 +18,14 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["net", "io-util", "sync", "time", "macros", "rt"] }
 tracing = { workspace = true }
+
+# `webrtc` is the pure-Rust Pion port: ICE, DTLS and SCTP in one crate. The
+# signalling WebSocket is not part of it, so `tokio-tungstenite` carries those
+# `welcome`/`list`/`startSession`/`peer` envelopes. Both are optional: the
+# feature stays off for the ordinary build.
+futures-util = { version = "0.3", optional = true }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect"], optional = true }
+webrtc = { version = "0.14", optional = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["full"] }
