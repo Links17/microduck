@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 studio-core = { path = "../studio-core" }
+duck-ipc-proto = { path = "../../../duck-ipc-proto" }
 async-trait = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
