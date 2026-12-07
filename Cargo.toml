@@ -4,7 +4,7 @@
 # docs/design/architecture.md §1. `robotd`, `btd` and `mediad` are all siblings now.
 [workspace]
 resolver = "3"
-members = ["btd", "configd", "duck-control", "duck-detect", "duck-ether", "duck-ipc-proto", "duckctl", "kinematics", "mediad", "odometry", "pad-imu", "padd", "pet-detect", "sounds", "tof", "updater", "robotctl", "robotd", "robotd-params", "test-support", "xtask"]
+members = ["btd", "configd", "duck-control", "duck-detect", "duck-ether", "duck-ipc-proto", "duckctl", "kinematics", "mediad", "odometry", "pad-imu", "padd", "pet-detect", "sounds", "tof", "updater", "robotctl", "robotd", "robotd-params", "test-support", "xtask", "apps/studio/studio-core", "apps/studio/studio-logging", "apps/studio/studio-runtime", "apps/studio/studio-robot", "apps/studio/studio-probe", "apps/studio/studio-app", "apps/studio/studio-app/src-tauri"]
 
 # Everything except `duckctl`, and that exception is the whole reason this key exists.
 #
@@ -99,6 +99,7 @@ clap = { version = "4", features = ["derive"] }
 hound = "3.5"
 tracing = "0.1"
 tracing-subscriber = "0.3"
+tracing-appender = "0.2"
 tokio-util = "0.7"
 async-trait = "0.1"
 url = "2"

@@ -1,0 +1,4 @@
+{"jsonrpc":"2.0","method":"robot.state","params":{"t":0.05,"policy":"walk","move":{"requested":[0,0,0],"applied":[0,0,0]},"head":[0,0,0,0],"safety":{"fallen":false,"limp":false,"gravity":[0,0,-1]},"loop":{"hz":50.0,"missed":0},"joints":[0,0,0],"targets":[0,0,0]}}
+{"jsonrpc":"2.0","method":"media.detections","params":{"n":1}}
+{"jsonrpc":"2.0","id":99,"result":"late"}
+{"jsonrpc":"2.0","id":1,"result":{"mode":"walk","enabled":true,"slots":[],"skills":[]}}

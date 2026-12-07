@@ -1,0 +1,288 @@
+# The desktop studio
+
+**Status: under construction.** The shell, the Connect path, the runtime
+installer/supervisor, the simulation twin, training orchestration, the model
+library, deployment, the local profile and the runtime readiness check are
+live; app auto-update stays out of v1 (see below). This page owns the *desktop app's* boundary: what it talks to,
+what it downloads, and what it deliberately does not do. It is a workspace tool
+like `duckctl` — never cross-built into a release, excluded from
+`default-members`, and still covered by `cargo test --workspace`.
+
+## What it is
+
+A Tauri 2 + Leptos desktop workbench for one duck: connect, simulate, train,
+keep a model library, and deploy a policy. Its target is feature parity with
+Hiwonder's WonderRL, audited in `apps/studio/PARITY.md`. Branding, assets and
+copy are Microduck's; the parity matrix is the contract, not a claim of
+byte-identical UI.
+
+## Layers and folders
+
+The app is four crates with a one-way dependency direction: `studio-app` (Tauri + Leptos) →
+`studio-robot` / `studio-runtime` → `studio-core`. The core holds domain values, the error
+code table, shared utilities and i18n, and performs no I/O. Adapters own the robot contract
+and the on-demand runtime. [`apps/studio/AGENTS.md`](../../apps/studio/AGENTS.md) owns the
+exact folder map, the per-folder responsibility and the rules that keep the direction from
+inverting; this page does not repeat them.
+
+## Error codes
+
+Every failure that reaches the UI has one stable numeric code from
+`studio-core/src/error.rs`. Ranges are `1000–1999` transport, `2000–2999` protocol/RPC,
+`3000–3999` runtime, `4000–4999` models, `5000–5999` training, `6000–6999` workspace,
+`7000–7999` logging/telemetry, `9000–9999` internal. Codes are pure digits with no prefix,
+are never renumbered, and the UI shows `[1001] message`; logs start with the same string.
+Robot-provided JSON-RPC codes are preserved inside `Error::Rpc`, not folded into the studio
+code.
+
+## Logging
+
+One `tracing` subscriber, installed by `studio-logging`, is shared by the app and
+`studio-probe`. It writes UTC RFC3339 lines to stderr and, when a directory is configured,
+a daily `studio.log` (human-readable, or JSON lines). The filter is `--log-level`, then
+`STUDIO_LOG`, then `RUST_LOG`, then `info`. Libraries emit events and never print; failures
+are logged through `Error::coded()` and any payload that must be logged passes through
+`util::json::redact` first. [`apps/studio/AGENTS.md`](../../apps/studio/AGENTS.md) owns the
+developer-facing rules.
+
+## Transport
+
+The robot's control contract is owned by [`remote-webrtc.md`](remote-webrtc.md)
+and [`duck-ipc-proto`](../../duck-ipc-proto/src/lib.rs). The studio consumes it
+and adds nothing:
+
+- **LAN**: `ws://<robot>:8443` signalling (`welcome` → `list` →
+  `startSession` → `peer{sdp,ice}`), then JSON-RPC 2.0 NDJSON on the `control`
+  datachannel.
+- **BLE**: the same lines over `btd`'s framing, for pairing and discovery.
+- **Unix socket**: `/run/robotd.sock` on the board, for development and the
+  `duck-body` twin.
+
+`mediad` deliberately does not correlate replies
+([`remote-webrtc.md`](remote-webrtc.md) §5). The studio's RPC client owns the
+`id` table, drops late or unknown-id replies, keeps the latest `robot.state`,
+and never retries a mutating call.
+
+Rust WebRTC ↔ GStreamer `webrtcsink` interoperability is the first thing to
+prove. If the `webrtc` crate cannot complete DTLS, the client moves to
+`gstreamer-rs`, which is the robot's own stack.
+
+## The command boundary
+
+The UI never opens a transport or builds a JSON envelope. One `StudioState` in
+`studio-app/src-tauri/src/session.rs` owns the current `RobotClient` and its
+generation; the Tauri commands in `commands.rs` are thin wrappers over its typed
+methods. `connect` accepts a tagged `{kind: "lan"|"unix"}` request, replaces any
+current session, and starts two forwarding tasks:
+
+- `robot.state` is emitted as `robot-state`; the UI keeps the latest sample.
+- every other notification is emitted as `robot-notification`.
+
+The forwarder stops when the session generation changes, so a reconnect cannot
+leave an old stream writing into the new panel. Commands fail as
+`{code, message}`, with `code` from the shared numeric table.
+
+Three command families sit beside the robot calls. `sim_start` / `sim_stop` /
+`sim_status` own the twin described below; `inspect_model` runs the static ONNX
+gate and returns the accepted contract; `start_recording` /
+`stop_recording` own the CSV writer. The `training_*` family in
+`src-tauri/src/training.rs` owns the one active run and its persisted history,
+and `models_*` / `model_*` own the local library. `robot_load_policy` closes the
+deploy loop by reporting the slot the robot says it now runs. Blocking process
+and file work runs on `spawn_blocking`, so a slow MuJoCo start cannot stall the
+WebView's event loop.
+
+Robot control is typed all the way down. `robot_set_skill` and
+`robot_remove_skill` mirror `robot.setSkill` / `robot.removeSkill` with the
+protocol's own `SkillParams` shape: a name is required, and path, duration and
+the three-axis command are optional, where omitted means the robot's default.
+The boundary refuses an empty name, a non-positive duration and a non-finite
+command before a session is needed. The Connect panel's trajectory view is
+derived from `robot.state`: it keeps the last 3,000 distinct odometry positions,
+normalises them into a 100×100 viewBox with the y axis flipped, and clears on
+disconnect. It is a view, not a recording.
+
+The wasm side is split the same way. `ui/src/tauri.rs` is the only module that
+touches `window.__TAURI__` (`app.withGlobalTauri`); `ui/src/api.rs` mirrors the
+command payloads in camelCase and wraps each command. A plain browser has no
+`__TAURI__` object, so every call fails as a normal UI error instead of a panic.
+
+`Trunk.toml` and `index.html` in `studio-app/` build the `studio-app-ui` binary
+into `ui/dist`; Tauri's `devUrl` is `http://localhost:1420` and
+`frontendDist` is `../ui/dist`.
+
+## Runtime components
+
+The installed app carries no Python. A component manifest
+(`schema`, `revision`, `platform`, `accelerator`, `components[]`) names
+independently downloadable pieces:
+
+| component | contents | loaded when |
+|---|---|---|
+| `python-base` | CPython 3.12 + uv | first simulation or training |
+| `sim-cpu` | mujoco, onnxruntime, numpy | simulation / export |
+| `train-cuda` | torch, warp-lang, mjlab, rsl_rl, BAM | training on an NVIDIA host |
+| `assets` | scenes, appearance meshes, official models | simulation |
+
+Versions follow `microduck_rl`'s `uv.lock`, never a floating resolve on the
+user's machine. The install path is one mechanism in `studio-runtime`:
+
+- `HttpSource` turns each read into a `Range` request, accepts a 206 at the
+  asked offset and discards the prefix of a 200, follows redirects with a hop
+  limit, retries 429/5xx with a bounded backoff, and reports the total from
+  `Content-Length` or a `Content-Range` probe.
+- The installer refuses a download that does not fit on disk before writing,
+  excluding components already in the store.
+- The store writes a deterministic `.partial-<sha256>`, hashes it again on a
+  later attempt and resumes from `Upload::written()`, verifies size and SHA256,
+  then publishes with a hard link. A `.lock` file plus an in-process mutex make
+  one writer across processes; `Store::gc` removes objects outside a caller's
+  keep set and leaves partials alone.
+- `Supervisor` starts a sidecar in its own process group, reserves a port,
+  probes readiness with TCP **or a Unix socket**, keeps a bounded stdout/stderr
+  ring, restarts a crash only within a budget, and stops the group with SIGTERM
+  then SIGKILL. The socket variant exists because `robotd --sim` publishes only
+  a Unix socket, not a health port.
+
+A failed transfer never exposes a visible component. A partial is a hidden
+resume point, not an installed artifact.
+
+
+## Simulation
+
+The studio orchestrates the existing twin; it does not reimplement MuJoCo.
+`infer_policy.py` is the policy rehearsal reference, and `duck-body` +
+`robotd --sim` is the deploy-verification twin
+([`simulation.md`](simulation.md) owns the seam). WebGPU/`wgpu` is the display
+path, not a physics engine. A Rust scene renderer is post-v1 and must be
+validated against `infer_policy.py --save-csv`.
+
+`studio-runtime::Simulation` starts the two halves in the order that matters:
+the MuJoCo body first, then the daemon, both supervised. It reserves the body
+port, substitutes it into `robotd --sim 127.0.0.1:<port>`, and waits for the
+daemon's Unix socket. A failure on either half stops both, and the body's port
+is chosen per run so two twins do not collide. The shell then connects that
+socket through the ordinary `StudioState` path — simulation is a transport, not
+a second RPC stack. `sim_stop` closes the session only if it is the twin's
+socket; a real robot connected in the meantime is left alone.
+
+The **model gate** is static and pure. `studio-core::model` reads only the ONNX
+graph's declared inputs and outputs (a small protobuf reader, no ONNX Runtime
+dependency) and accepts two contracts: `mouth-v1` (65 observations → 15
+actions) and `legacy` (61 → 14, what `robotd` deploys today). It enforces float32
+tensors, a batch of one, a feed-forward `obs -> action` graph or the explicit
+state `obs/h_in/c_in -> actions/h_out/c_out` LSTM graph, matching positive
+state shapes, and the 1,048,576-element state limit. The rules mirror
+`duck-control`'s load-time check; `robotd` remains the final gate because a
+declared graph can still fail to run.
+
+The **CSV recorder** follows the session's `robot.state` watch, so it records
+the same snapshots the UI shows and stops when the session is replaced. Its
+schema is fixed at 50 columns — time, policy, loop, movement, safety, gravity,
+odometry, fifteen joints and fifteen targets — and missing facts are blank, not
+shifted. `stop_recording` flushes and reports the row count. NPZ input and
+checkpoint simulation remain on the milestone list.
+
+## Training
+
+The studio orchestrates `microduck_rl`'s own training command; it does not
+implement RL. The task registry is read at run time with `uv run list-envs`, so
+the repository stays the source of truth for which tasks exist; the studio keeps
+the rows whose ids name this robot.
+
+A request becomes one never-restarting supervised process
+(`Supervisor::process`, `max_restarts: 0` — a crashed training run is a result,
+not a sidecar to revive):
+
+```text
+uv run train <task> --env.scene.num-envs N --agent.max-iterations N \
+  --agent.save-interval N --agent.seed S --agent.experiment-name studio \
+  --agent.run-name studio-<job> --agent.logger tensorboard
+```
+
+A resume adds `--agent.resume True --agent.load-run <dir> --agent.load-checkpoint
+<file>`. Over SSH the same line runs through the system `ssh` in the remote
+repository, with `BatchMode=yes` (the app cannot answer a password prompt, so a
+host that needs one must fail) and `ConnectTimeout=15`; every remote token is
+single-quoted. Local runs set the child's working directory to the repository
+root, because mjlab writes `logs/rsl_rl/studio/<timestamp>_<run-name>/` there.
+
+rsl_rl prints a progress block per iteration, so the log the supervisor captures
+is also the progress source: `Learning iteration i/n`, `Mean reward`,
+`Mean episode length` and `ETA` are parsed from the last block, and every block's
+reward becomes a curve point. No TensorBoard reader exists in v1; TensorBoard
+watches the same run directory, and W&B stays out.
+
+A finished run keeps its progress visible until another run replaces it. One run
+at a time. History is one JSON record per job under the platform data directory
+(`~/Library/Application Support/Microduck Studio/training` on macOS), written at
+start and again at stop; a record still marked running when this process does not
+own it is shown as interrupted. Checkpoints are the `model_<iteration>.pt` files
+in the newest run directory; over SSH that scan is an explicit request, not part
+of the one-second poll.
+
+## Models and deployment
+
+The library is one directory under the app's data directory: one JSON record per
+model and the stored file itself. Identity is the SHA256, so importing the same
+bytes twice returns the same record and the hash the UI shows is the hash of the
+file on disk. An ONNX import passes the static gate before it is accepted; a
+`.pt` checkpoint is stored without a contract, because a torch file cannot be
+checked in Rust and the truth arrives when it is exported.
+
+Export runs the repository's own script:
+
+```text
+uv run scripts/export.py <task> --checkpoint-file <abs> --onnx-file <out>
+```
+
+Locally, `out` is a temporary file; over SSH the same command runs in the remote
+repository and writes under `<root>/.studio-export`, then the studio reads it
+back with `ssh cat` and imports it. Publishing runs
+`uv run publish --onnx <file> --repo <org/name> --kind episodic|perpetual
+[--duration-s N]` on this machine, using whatever Hugging Face credentials the
+environment already has (`hf auth login` or `HF_TOKEN`); the studio never asks
+for or stores a token. The URL the command prints is recorded on the model.
+
+Deployment has two paths and says which one it used. `policy.fetch` matches a
+published repo into the robot's own library — the path for a networked duck.
+Loading by an absolute path is for a duck that can see this filesystem (the
+simulation twin or a developer board); the panel shows the chosen file's SHA256
+and requires an explicit confirmation. After an accepted `robot.loadPolicy` the
+studio re-reads `robot.policies` and reports `uncertain` when the slot does not
+name the requested file, instead of claiming a deployment that fell back. There
+is no signing scheme: provenance, revision, commit and hash are shown, and the
+person confirms.
+
+## Local profile and environment check
+
+The title bar carries a name kept in `<data>/profile.json` and nothing else: no
+account, no token, no network. Saving an empty name returns the shell to a
+guest. WonderRL's Hiwonder sign-in has no counterpart because the studio does
+not join that service.
+
+The Simulate panel can check the paths a start would use before it starts:
+repository, `.venv`, `duck-body` (executable), `robotd` (executable), the params
+file and `libonnxruntime` (explicit or discovered). Each row is a fact with an
+absolute path and ready/missing, so "the body did not start" has an answer
+before the process exists. The Python runtime itself is still user-provided;
+the installer component work remains post-v1.
+
+## Packaging
+
+`tauri.conf.json` bundles a macOS `.app` for 12.0 and later, with
+`icons/icon.icns` and the DeveloperTool category. `cargo tauri build --bundles
+app` (Tauri CLI 2.11, whose MSRV matches the workspace's Rust 1.89) runs
+`trunk build --release` first and writes
+`target/release/bundle/macos/Microduck Studio.app` in the workspace target
+directory. The bundle is ad-hoc signed by the linker and not notarised:
+distribution needs a Developer ID identity and a signing/notarisation step,
+which v1 does not add. The app stays out of `default-members`, so a normal
+release build never pulls the desktop shell in.
+
+## Not in v1
+
+Rust MuJoCo physics, Windows, macOS local training, W&B integration, remote
+rendezvous beyond HF OAuth on publish, app auto-update, official-model
+download, W&B export, in-app video, and multi-robot simulation. Each is `out`
+in `PARITY.md`; adding one starts with this page, not with a flag.
