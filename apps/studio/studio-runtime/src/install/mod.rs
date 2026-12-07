@@ -8,6 +8,10 @@
 //! interrupted install leaves neither a visible component nor a temporary
 //! file behind. Components that were already in the content-addressed store
 //! are left alone: they are not this run's artifacts to remove.
+//!
+//! The install takes the store's single-writer lock. Two installs in the same
+//! process therefore cannot interleave a rollback with the other's publish;
+//! cross-process locking remains a W4 concern.
 
 use std::path::PathBuf;
 
@@ -59,6 +63,7 @@ impl<'a, S: Source> Installer<'a, S> {
     /// component it needs. Returns the published paths in dependency order;
     /// on failure nothing from this run remains installed.
     pub fn install(&mut self, manifest: &Manifest, wanted: &[&str]) -> Result<InstallReport> {
+        let _single_writer = self.store.lock()?;
         let resolved = manifest.resolve(wanted)?;
         info!(components = resolved.len(), "installing runtime components");
 

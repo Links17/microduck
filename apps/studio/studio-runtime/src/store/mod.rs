@@ -2,9 +2,11 @@
 //!
 //! Every object lives at `<root>/<sha256>`. A component becomes visible only
 //! after the whole body has been written to a temporary file, verified against
-//! the manifest's size and digest, and atomically renamed into place. A failed
-//! transfer removes its temporary file, so the store never exposes a
-//! half-installed component.
+//! the manifest's size and digest, and atomically published with a hard link.
+//! A failed transfer removes its temporary file, so the store never exposes a
+//! half-installed component. Two publishers of the same digest race on the
+//! link: one creates the object, the other sees `AlreadyExists` and reports
+//! `created = false`, so neither can claim an object it did not publish.
 //!
 //! The digest is also the path, so it is validated before it is joined: a
 //! manifest value such as `../../etc/passwd` is rejected as a manifest error
@@ -14,6 +16,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use sha2::{Digest, Sha256};
 use studio_core::{Error, ErrorCode, Result};
@@ -25,6 +28,10 @@ const IO_CHUNK: usize = 64 * 1024;
 #[derive(Clone, Debug)]
 pub struct Store {
     root: PathBuf,
+    /// One writer for an install that spans several components. Clones share
+    /// the lock, so two installers in this process cannot interleave their
+    /// rollbacks. A cross-process lock is still a W4 concern.
+    lock: Arc<Mutex<()>>,
 }
 
 impl Store {
@@ -33,7 +40,17 @@ impl Store {
         let root = root.as_ref().to_path_buf();
         std::fs::create_dir_all(&root)
             .map_err(|error| disk_error(format!("creating {}: {error}", root.display())))?;
-        Ok(Self { root })
+        Ok(Self {
+            root,
+            lock: Arc::new(Mutex::new(())),
+        })
+    }
+
+    /// Take the single-writer lock for an install.
+    pub fn lock(&self) -> Result<MutexGuard<'_, ()>> {
+        self.lock.lock().map_err(|_| {
+            Error::with_code(ErrorCode::RuntimeInstall, "component store lock poisoned")
+        })
     }
 
     /// The directory every object is stored under.
@@ -219,30 +236,44 @@ impl Upload {
             )));
         }
 
-        if self.destination.exists() {
-            std::fs::remove_file(&self.temp_path).map_err(|error| {
-                disk_error(format!("removing a duplicate temporary file: {error}"))
-            })?;
-            self.committed = true;
-            debug!(digest = %self.expected_sha256, "component already present in the store");
-            return Ok(Stored {
-                path: self.destination.clone(),
-                created: false,
-            });
-        }
-
-        std::fs::rename(&self.temp_path, &self.destination).map_err(|error| {
-            disk_error(format!(
+        match std::fs::hard_link(&self.temp_path, &self.destination) {
+            Ok(()) => {
+                self.committed = true;
+                if let Err(error) = std::fs::remove_file(&self.temp_path) {
+                    self.committed = false;
+                    tracing::warn!(
+                        path = %self.temp_path.display(),
+                        error = %error,
+                        "could not remove a published temporary file"
+                    );
+                }
+                debug!(digest = %self.expected_sha256, "component stored");
+                Ok(Stored {
+                    path: self.destination.clone(),
+                    created: true,
+                })
+            }
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                self.committed = true;
+                if let Err(error) = std::fs::remove_file(&self.temp_path) {
+                    self.committed = false;
+                    tracing::warn!(
+                        path = %self.temp_path.display(),
+                        error = %error,
+                        "could not remove a duplicate temporary file"
+                    );
+                }
+                debug!(digest = %self.expected_sha256, "component already present in the store");
+                Ok(Stored {
+                    path: self.destination.clone(),
+                    created: false,
+                })
+            }
+            Err(error) => Err(disk_error(format!(
                 "installing {}: {error}",
                 self.destination.display()
-            ))
-        })?;
-        self.committed = true;
-        debug!(digest = %self.expected_sha256, "component stored");
-        Ok(Stored {
-            path: self.destination.clone(),
-            created: true,
-        })
+            ))),
+        }
     }
 }
 
@@ -380,6 +411,50 @@ mod tests {
         drop(upload);
 
         assert_store_is_empty(&store);
+    }
+
+    #[test]
+    fn concurrent_publishers_create_one_object() {
+        let (_directory, store) = open_store();
+        let body = b"same artifact".as_slice();
+        let digest = digest(body);
+
+        let first = store.clone();
+        let second = store.clone();
+        let first_digest = digest.clone();
+        let second_digest = digest.clone();
+        let first_thread = std::thread::spawn(move || {
+            let mut upload = first
+                .upload(body.len() as u64, &first_digest)
+                .expect("open the first upload");
+            upload.write(body).expect("write the first body");
+            upload.finish().expect("publish the first body").created
+        });
+        let second_thread = std::thread::spawn(move || {
+            let mut upload = second
+                .upload(body.len() as u64, &second_digest)
+                .expect("open the second upload");
+            upload.write(body).expect("write the second body");
+            upload.finish().expect("publish the second body").created
+        });
+
+        let created = [
+            first_thread.join().expect("first publisher"),
+            second_thread.join().expect("second publisher"),
+        ];
+        assert_eq!(created.into_iter().filter(|created| *created).count(), 1);
+        assert!(store.contains(&digest).unwrap());
+        assert_eq!(store.read(&digest).unwrap(), body);
+
+        let leftovers: Vec<_> = std::fs::read_dir(store.root())
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with(".tmp-"))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "temporary files leaked: {leftovers:?}"
+        );
     }
 
     #[test]
