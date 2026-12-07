@@ -180,9 +180,29 @@ filter); `log` exists but is a facade with less structure for async work. The st
 
 ```bash
 cargo fmt --all
-cargo clippy -p studio-core -p studio-robot -p studio-runtime -p studio-probe --all-targets -- -D warnings
-cargo test -p studio-core -p studio-robot -p studio-runtime -p studio-probe
+cargo clippy -p studio-core -p studio-logging -p studio-robot -p studio-runtime -p studio-probe \
+    --all-targets --features studio-robot/webrtc -- -D warnings
+cargo test -p studio-core -p studio-logging -p studio-robot -p studio-runtime -p studio-probe
+cargo test -p studio-robot --features webrtc
 ```
+
+The ub-mode companion gates run on the same tree:
+
+```bash
+cargo llvm-cov -p studio-core -p studio-logging -p studio-runtime -p studio-probe \
+    -p studio-robot --features studio-robot/webrtc --lcov \
+    --output-path apps/studio/target/coverage/lcov.info
+crapper --root apps/studio --use-existing-coverage apps/studio
+dryer --root apps/studio apps/studio
+```
+
+- `crapper` reads `apps/studio/target/coverage/lcov.info`; every non-UI function stays at CRAP
+  <= 10.
+- The wasm UI and the Tauri `main` are the UI boundary: their CRAP is measured when a browser or
+  window test exists. Do not claim a UI test that did not run.
+- `mutator` cannot run against a workspace member (Cargo rejects its target overlay). Run the
+  mutations in a standalone copy and record the result; never report a full run that did not
+  happen.
 
 - Unit tests sit beside the code; protocol fixtures go in `tests/fixtures` and are desensitized.
 - Prefer a fake (`FakeTransport`, `FakeSource`, `FakeLauncher`) over a mock; the fake encodes
