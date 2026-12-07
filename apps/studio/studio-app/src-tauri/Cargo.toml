@@ -1,0 +1,29 @@
+[package]
+name = "studio-app"
+description = "Tauri shell for the Microduck Studio desktop workbench"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "studio_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+# Tauri's CLI turns this on for release builds, which switches
+# `generate_context!` from `devUrl` to the bundled frontend.
+[features]
+default = []
+custom-protocol = ["tauri/custom-protocol"]
+
+# tauri 2.12 raises its MSRV to 1.90 and tauri-build 2.7 does the same, so the
+# studio pins the last lines that build on the workspace's Rust 1.89.
+[build-dependencies]
+tauri-build = { version = "~2.6", features = [] }
+
+[dependencies]
+studio-logging = { path = "../../studio-logging" }
+tauri = { version = "~2.11", features = [] }
+tracing = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
