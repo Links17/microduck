@@ -8,7 +8,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use duck_ipc_proto::{PolicyFetchParams, SkillParams};
+use duck_ipc_proto::{LoadPolicyParams, PolicyFetchParams, SkillParams};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use studio_core::{Error, ErrorCode, Result};
@@ -60,6 +60,18 @@ pub struct SlotSummary {
     pub origin: Option<String>,
     pub overridden: bool,
     pub error: Option<String>,
+}
+
+impl From<duck_ipc_proto::PolicySlot> for SlotSummary {
+    fn from(slot: duck_ipc_proto::PolicySlot) -> Self {
+        Self {
+            slot: slot.slot,
+            path: slot.path,
+            origin: slot.origin,
+            overridden: slot.overridden,
+            error: slot.error,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -136,6 +148,28 @@ pub struct FetchSummary {
     pub kind: Option<String>,
     pub duration_s: Option<f64>,
     pub schema_version: Option<u32>,
+}
+
+/// Load one slot from a file the robot can see.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadPolicyRequest {
+    pub slot: String,
+    #[serde(default)]
+    pub path: Option<String>,
+}
+
+/// What the robot did, and what it says it is now running.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadOutcome {
+    pub accepted: bool,
+    pub reason: Option<String>,
+    /// The slot as `robot.policies` reports it after the load.
+    pub slot: Option<SlotSummary>,
+    /// True when the load was accepted but the slot does not name the requested
+    /// file — the robot fell back, and saying "deployed" would be a lie.
+    pub uncertain: bool,
 }
 
 struct SharedSession {
@@ -270,17 +304,7 @@ impl StudioState {
         Ok(PolicySummary {
             mode: result.mode,
             enabled: result.enabled,
-            slots: result
-                .slots
-                .into_iter()
-                .map(|slot| SlotSummary {
-                    slot: slot.slot,
-                    path: slot.path,
-                    origin: slot.origin,
-                    overridden: slot.overridden,
-                    error: slot.error,
-                })
-                .collect(),
+            slots: result.slots.into_iter().map(SlotSummary::from).collect(),
             skills: result.skills,
             change_error: result.change_error,
         })
@@ -423,6 +447,67 @@ impl StudioState {
             schema_version: result.schema_version,
         })
     }
+
+    /// Load one policy slot, then report what the robot actually runs. A load
+    /// that is accepted but falls back is `uncertain`, not a success.
+    pub async fn load_policy(&self, request: LoadPolicyRequest) -> Result<LoadOutcome> {
+        let slot = request.slot.trim().to_owned();
+        if slot.is_empty() {
+            return Err(Error::with_code(
+                ErrorCode::WorkspaceRequest,
+                "a policy slot is required",
+            ));
+        }
+        let path = match request.path {
+            Some(path) => {
+                let path = path.trim().to_owned();
+                if path.is_empty() {
+                    return Err(Error::with_code(
+                        ErrorCode::WorkspaceRequest,
+                        "the policy path is empty",
+                    ));
+                }
+                if !std::path::Path::new(&path).is_absolute() {
+                    return Err(Error::with_code(
+                        ErrorCode::WorkspaceRequest,
+                        "the robot needs an absolute policy path",
+                    ));
+                }
+                Some(path)
+            }
+            None => None,
+        };
+        let client = self.client().await?;
+        let result = client
+            .load_policy(LoadPolicyParams {
+                slot: Some(slot.clone()),
+                path: path.clone(),
+            })
+            .await?;
+        let mut outcome = LoadOutcome {
+            accepted: result.accepted,
+            reason: result.reason,
+            slot: None,
+            uncertain: false,
+        };
+        if outcome.accepted {
+            let policies = client.policies().await?;
+            let loaded = policies
+                .slots
+                .into_iter()
+                .find(|summary| summary.slot == slot)
+                .map(SlotSummary::from);
+            outcome.uncertain = match (&path, &loaded) {
+                (Some(requested), Some(summary)) => {
+                    summary.path.as_deref() != Some(requested.as_str())
+                }
+                (Some(_), None) => true,
+                (None, _) => false,
+            };
+            outcome.slot = loaded;
+        }
+        Ok(outcome)
+    }
 }
 
 fn transport_for(
@@ -498,6 +583,116 @@ mod tests {
             });
             handle.push(reply.to_string());
         });
+    }
+
+    fn answer_load(handle: studio_robot::transport::FakeHandle, slot_path: &'static str) {
+        tokio::spawn(async move {
+            let lines = handle.wait_sent(1).await;
+            let id = serde_json::from_str::<Value>(&lines[0]).unwrap()["id"]
+                .as_u64()
+                .unwrap();
+            handle.push(
+                json!({"jsonrpc": "2.0", "id": id, "result": {"accepted": true, "reason": null}})
+                    .to_string(),
+            );
+            let lines = handle.wait_sent(2).await;
+            let id = serde_json::from_str::<Value>(&lines[1]).unwrap()["id"]
+                .as_u64()
+                .unwrap();
+            handle.push(
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": {
+                        "mode": "walk",
+                        "enabled": true,
+                        "slots": [{
+                            "slot": "walk",
+                            "path": slot_path,
+                            "origin": "community",
+                            "overridden": true
+                        }]
+                    }
+                })
+                .to_string(),
+            );
+        });
+    }
+
+    #[tokio::test]
+    async fn a_policy_load_reports_what_the_slot_runs() {
+        let state = StudioState::new();
+        let (transport, handle) = FakeTransport::pair();
+        state
+            .connect_transport(Box::new(transport), TransportKind::Unix, "fake")
+            .await
+            .unwrap();
+        answer_load(handle.clone(), "/var/lib/robot/a.onnx");
+        let outcome = state
+            .load_policy(LoadPolicyRequest {
+                slot: "walk".to_owned(),
+                path: Some("/var/lib/robot/a.onnx".to_owned()),
+            })
+            .await
+            .unwrap();
+        assert!(outcome.accepted);
+        assert!(!outcome.uncertain);
+        assert_eq!(
+            outcome.slot.and_then(|slot| slot.path).as_deref(),
+            Some("/var/lib/robot/a.onnx")
+        );
+        let sent = handle.wait_sent(2).await;
+        let request = serde_json::from_str::<Value>(&sent[0]).unwrap();
+        assert_eq!(request["method"], json!("robot.loadPolicy"));
+        assert_eq!(
+            request["params"],
+            json!({"slot": "walk", "path": "/var/lib/robot/a.onnx"})
+        );
+    }
+
+    #[tokio::test]
+    async fn a_fallback_slot_makes_the_load_uncertain() {
+        let state = StudioState::new();
+        let (transport, handle) = FakeTransport::pair();
+        state
+            .connect_transport(Box::new(transport), TransportKind::Unix, "fake")
+            .await
+            .unwrap();
+        answer_load(handle, "/var/lib/robot/official.onnx");
+        let outcome = state
+            .load_policy(LoadPolicyRequest {
+                slot: "walk".to_owned(),
+                path: Some("/var/lib/robot/a.onnx".to_owned()),
+            })
+            .await
+            .unwrap();
+        assert!(outcome.accepted);
+        assert!(outcome.uncertain);
+        assert_eq!(
+            outcome.slot.and_then(|slot| slot.path).as_deref(),
+            Some("/var/lib/robot/official.onnx")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_blank_or_relative_load_is_refused_without_a_session() {
+        let state = StudioState::new();
+        let blank = state
+            .load_policy(LoadPolicyRequest {
+                slot: " ".to_owned(),
+                path: None,
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(blank.code(), ErrorCode::WorkspaceRequest);
+        let relative = state
+            .load_policy(LoadPolicyRequest {
+                slot: "walk".to_owned(),
+                path: Some("a.onnx".to_owned()),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(relative.code(), ErrorCode::WorkspaceRequest);
     }
 
     #[tokio::test]

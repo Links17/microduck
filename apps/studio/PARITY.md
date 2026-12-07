@@ -23,11 +23,11 @@
 | Task registry (34 Microduck tasks) | `microduck_rl list-envs`; `parse_task_table` | exact (read dynamically) |
 | TensorBoard / W&B | AOT strings; `--agent.logger tensorboard` | approx (TensorBoard run directory; in-app curve parses rsl_rl output; W&B out) |
 | History, reward curves, checkpoints | `training_*`, `checkpoint_browser`; `src-tauri/src/training.rs` | exact (JSON history, parsed curve, `model_<n>.pt` scan) |
-| Model library, import `.pt`/ONNX | `workbench_models`, `model_slots` | exact |
-| ONNX export | `microduck_rl scripts/export.py` | exact |
+| Model library, import `.pt`/ONNX | `workbench_models`, `model_slots`; `studio-runtime/src/library.rs`, `ui/src/models.rs` | exact (SHA256 identity, JSON records) |
+| ONNX export | `microduck_rl scripts/export.py`; `Library::export` | exact (local or over SSH, `--checkpoint-file`) |
 | Official model download, W&B export | AOT strings | out |
-| Deploy to robot | `robot_deployment`, `microduck_backend` | approx (HF `publish` + `policy.fetch`) |
-| SHA256, provenance confirmation, uncertain result | `robot_deployment` strings | exact |
+| Deploy to robot | `robot_deployment`, `microduck_backend`; `ui/src/deploy.rs` | approx (HF `publish` + `policy.fetch`; path load for a shared filesystem) |
+| SHA256, provenance confirmation, uncertain result | `robot_deployment` strings; `LoadOutcome::uncertain` | exact (re-reads `robot.policies`) |
 | Auto-update | `updates/*` | out v1 |
 | In-app robot video | `media.video` | out v1 (open robot console) |
 | Accounts and cloud market | `auth_*`, Hiwonder endpoints | out v1 |

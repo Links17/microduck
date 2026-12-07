@@ -8,8 +8,8 @@
 use std::time::Duration;
 
 use duck_ipc_proto::{
-    Call, DoParams, Id, IntentResult, PoliciesResult, PolicyFetchParams, PolicyFetchResult,
-    Request, SkillNameParams, SkillParams, SkillsResult,
+    Call, DoParams, Id, IntentResult, LoadPolicyParams, PoliciesResult, PolicyFetchParams,
+    PolicyFetchResult, Request, SkillNameParams, SkillParams, SkillsResult,
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -135,5 +135,10 @@ impl RobotClient {
     /// Fetch one policy from the Hub into the robot's library. `policy.fetch`.
     pub async fn fetch_policy(&self, params: PolicyFetchParams) -> Result<PolicyFetchResult> {
         self.call_as(&Call::PolicyFetch(params)).await
+    }
+
+    /// Load one slot from an absolute path, or reset every slot. `robot.loadPolicy`.
+    pub async fn load_policy(&self, params: LoadPolicyParams) -> Result<IntentResult> {
+        self.call_as(&Call::RobotLoadPolicy(params)).await
     }
 }

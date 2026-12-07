@@ -11,7 +11,9 @@ use studio_core::Locale;
 
 use crate::api::{self, RobotStateView, SessionFacts};
 use crate::connect::ConnectPanel;
-use crate::copy::{PanelText, catalog};
+use crate::copy::catalog;
+use crate::deploy::DeployPanel;
+use crate::models::ModelsPanel;
 use crate::panel::Panel;
 use crate::simulate::SimulatePanel;
 use crate::theme::Theme;
@@ -150,53 +152,15 @@ pub fn App() -> impl IntoView {
                         Panel::Train => view! {
                             <TrainPanel locale=locale />
                         }.into_any(),
-                        other => view! {
-                            <PanelSheet panel=other locale=locale.get() />
+                        Panel::Models => view! {
+                            <ModelsPanel locale=locale />
+                        }.into_any(),
+                        Panel::Deploy => view! {
+                            <DeployPanel session=session locale=locale />
                         }.into_any(),
                     }}
                 </main>
             </div>
         </div>
-    }
-}
-
-#[component]
-fn PanelSheet(panel: Panel, locale: Locale) -> impl IntoView {
-    let text = catalog(locale);
-    let sheet: PanelText = text.panels[panel.index()];
-
-    view! {
-        <section class="panel">
-            <div class="panel-head">
-                <span class="kicker">{panel.number()}</span>
-                <h1>{sheet.title}</h1>
-                <p class="summary">{sheet.summary}</p>
-            </div>
-
-            <div class="facts">
-                {sheet
-                    .facts
-                    .into_iter()
-                    .map(|(label, value)| {
-                        view! {
-                            <div class="fact">
-                                <span class="fact-label">{label}</span>
-                                <span class="fact-value">{value}</span>
-                            </div>
-                        }
-                    })
-                    .collect_view()}
-            </div>
-
-            <div class="empty">
-                <span class="empty-mark" aria-hidden="true"></span>
-                <h2>{sheet.empty_title}</h2>
-                <p>{sheet.empty_body}</p>
-                <button type="button" class="primary" disabled=true>
-                    {sheet.action}
-                </button>
-                <span class="note">{text.action_note}</span>
-            </div>
-        </section>
     }
 }

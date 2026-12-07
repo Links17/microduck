@@ -11,16 +11,17 @@ use tauri::{AppHandle, Emitter, State};
 use tokio::sync::broadcast;
 use tracing::{debug, warn};
 
+use crate::models::ModelState;
 use crate::recording::{RecorderState, RecordingStarted, RecordingSummary};
 use crate::session::{
-    ConnectRequest, FetchRequest, FetchSummary, IntentOutcome, IntentRequest, PolicySummary,
-    SessionFacts, SkillEdit, SkillSummary, StudioState,
+    ConnectRequest, FetchRequest, FetchSummary, IntentOutcome, IntentRequest, LoadOutcome,
+    LoadPolicyRequest, PolicySummary, SessionFacts, SkillEdit, SkillSummary, StudioState,
 };
 use crate::simulation::{SimFacts, SimRequest, SimState, SimStatus};
 use crate::training::{
     JobView, TrainingRecord, TrainingRequest, TrainingState, TrainingStatus, TrainingView,
 };
-use studio_runtime::TrainingTarget;
+use studio_runtime::{ExportRequest, ModelRecord, PublishRequest, TrainingTarget};
 
 /// A failure the UI can show as `[code] message`.
 #[derive(Clone, Debug, Serialize)]
@@ -264,6 +265,72 @@ pub async fn stop_recording(
     recorder: State<'_, RecorderState>,
 ) -> Result<Option<RecordingSummary>, CommandError> {
     Ok(recorder.stop().await?)
+}
+
+#[tauri::command]
+pub async fn robot_load_policy(
+    state: State<'_, StudioState>,
+    request: LoadPolicyRequest,
+) -> Result<LoadOutcome, CommandError> {
+    Ok(state.load_policy(request).await?)
+}
+
+#[tauri::command]
+pub async fn models_list(
+    state: State<'_, ModelState>,
+    query: Option<String>,
+) -> Result<Vec<ModelRecord>, CommandError> {
+    let state = state.inner().clone();
+    blocking(move || state.list(query)).await
+}
+
+#[tauri::command]
+pub async fn model_import(
+    state: State<'_, ModelState>,
+    path: String,
+) -> Result<ModelRecord, CommandError> {
+    let state = state.inner().clone();
+    blocking(move || state.import(&path)).await
+}
+
+#[tauri::command]
+pub async fn model_rename(
+    state: State<'_, ModelState>,
+    id: String,
+    name: String,
+) -> Result<ModelRecord, CommandError> {
+    let state = state.inner().clone();
+    blocking(move || state.rename(&id, &name)).await
+}
+
+#[tauri::command]
+pub async fn model_delete(state: State<'_, ModelState>, id: String) -> Result<(), CommandError> {
+    let state = state.inner().clone();
+    blocking(move || state.delete(&id)).await
+}
+
+#[tauri::command]
+pub async fn model_path(state: State<'_, ModelState>, id: String) -> Result<String, CommandError> {
+    let state = state.inner().clone();
+    blocking(move || state.path(&id)).await
+}
+
+#[tauri::command]
+pub async fn model_export(
+    state: State<'_, ModelState>,
+    request: ExportRequest,
+) -> Result<ModelRecord, CommandError> {
+    let state = state.inner().clone();
+    blocking(move || state.export(&request)).await
+}
+
+#[tauri::command]
+pub async fn model_publish(
+    state: State<'_, ModelState>,
+    request: PublishRequest,
+) -> Result<ModelRecord, CommandError> {
+    let state = state.inner().clone();
+    blocking(move || state.publish(&request)).await
 }
 
 #[tauri::command]

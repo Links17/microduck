@@ -1,12 +1,12 @@
 # The desktop studio
 
 **Status: under construction.** The shell, the Connect path, the runtime
-installer/supervisor, the simulation twin and training orchestration are live;
-the model library and deployment are still placeholders. This page owns the
-*desktop app's* boundary: what it talks to, what it downloads, and what it
-deliberately does not do. It is a workspace tool like `duckctl` — never
-cross-built into a release, excluded from `default-members`, and still covered by
-`cargo test --workspace`.
+installer/supervisor, the simulation twin, training orchestration, the model
+library and deployment are live; the updater and remaining polish are still
+placeholders. This page owns the *desktop app's* boundary: what it talks to,
+what it downloads, and what it deliberately does not do. It is a workspace tool
+like `duckctl` — never cross-built into a release, excluded from
+`default-members`, and still covered by `cargo test --workspace`.
 
 ## What it is
 
@@ -86,8 +86,11 @@ Three command families sit beside the robot calls. `sim_start` / `sim_stop` /
 `sim_status` own the twin described below; `inspect_model` runs the static ONNX
 gate and returns the accepted contract; `start_recording` /
 `stop_recording` own the CSV writer. The `training_*` family in
-`src-tauri/src/training.rs` owns the one active run and its persisted history. Blocking process and file work runs on
-`spawn_blocking`, so a slow MuJoCo start cannot stall the WebView's event loop.
+`src-tauri/src/training.rs` owns the one active run and its persisted history,
+and `models_*` / `model_*` own the local library. `robot_load_policy` closes the
+deploy loop by reporting the slot the robot says it now runs. Blocking process
+and file work runs on `spawn_blocking`, so a slow MuJoCo start cannot stall the
+WebView's event loop.
 
 Robot control is typed all the way down. `robot_set_skill` and
 `robot_remove_skill` mirror `robot.setSkill` / `robot.removeSkill` with the
@@ -220,15 +223,36 @@ of the one-second poll.
 
 ## Models and deployment
 
-A model is a `.pt` checkpoint, an imported ONNX, or a published policy. Import
-passes through the static gate above before the studio offers it, so a wrong
-observation or action width is refused with both shapes rather than at the
-robot. Export uses `microduck_rl scripts/export.py`; publishing uses
-`microduck_rl publish` to the Hub. The robot fetches with `policy.fetch` and
-switches with `robot.loadPolicy` or `robot.setSkill` — the channel owned by
-[`policy-channel-design.md`](policy-channel-design.md). Policies are unsigned;
-the studio shows provenance and SHA256 and asks for confirmation rather than
-inventing a signing scheme.
+The library is one directory under the app's data directory: one JSON record per
+model and the stored file itself. Identity is the SHA256, so importing the same
+bytes twice returns the same record and the hash the UI shows is the hash of the
+file on disk. An ONNX import passes the static gate before it is accepted; a
+`.pt` checkpoint is stored without a contract, because a torch file cannot be
+checked in Rust and the truth arrives when it is exported.
+
+Export runs the repository's own script:
+
+```text
+uv run scripts/export.py <task> --checkpoint-file <abs> --onnx-file <out>
+```
+
+Locally, `out` is a temporary file; over SSH the same command runs in the remote
+repository and writes under `<root>/.studio-export`, then the studio reads it
+back with `ssh cat` and imports it. Publishing runs
+`uv run publish --onnx <file> --repo <org/name> --kind episodic|perpetual
+[--duration-s N]` on this machine, using whatever Hugging Face credentials the
+environment already has (`hf auth login` or `HF_TOKEN`); the studio never asks
+for or stores a token. The URL the command prints is recorded on the model.
+
+Deployment has two paths and says which one it used. `policy.fetch` matches a
+published repo into the robot's own library — the path for a networked duck.
+Loading by an absolute path is for a duck that can see this filesystem (the
+simulation twin or a developer board); the panel shows the chosen file's SHA256
+and requires an explicit confirmation. After an accepted `robot.loadPolicy` the
+studio re-reads `robot.policies` and reports `uncertain` when the slot does not
+name the requested file, instead of claiming a deployment that fell back. There
+is no signing scheme: provenance, revision, commit and hash are shown, and the
+person confirms.
 
 ## Packaging
 

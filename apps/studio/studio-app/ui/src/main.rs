@@ -14,6 +14,10 @@ mod connect;
 #[cfg(target_arch = "wasm32")]
 mod copy;
 #[cfg(target_arch = "wasm32")]
+mod deploy;
+#[cfg(target_arch = "wasm32")]
+mod models;
+#[cfg(target_arch = "wasm32")]
 mod panel;
 #[cfg(target_arch = "wasm32")]
 mod simulate;
@@ -23,6 +27,8 @@ mod tauri;
 mod theme;
 #[cfg(target_arch = "wasm32")]
 mod train;
+#[cfg(target_arch = "wasm32")]
+mod widgets;
 
 #[cfg(target_arch = "wasm32")]
 fn main() {

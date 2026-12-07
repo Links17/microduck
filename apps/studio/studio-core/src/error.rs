@@ -19,6 +19,8 @@ pub enum ErrorCode {
     // 4000–4999 — models and policies
     ModelInvalid = 4001,
     ModelMissingSlot = 4002,
+    ModelExport = 4003,
+    ModelPublish = 4004,
     // 5000–5999 — training
     TrainingLaunch = 5001,
     TrainingJob = 5002,
@@ -57,6 +59,8 @@ const DESCRIPTIONS: &[(ErrorCode, &str)] = &[
     (ErrorCode::RuntimeLaunch, "runtime launch failed"),
     (ErrorCode::ModelInvalid, "model invalid"),
     (ErrorCode::ModelMissingSlot, "model slot missing"),
+    (ErrorCode::ModelExport, "model export failed"),
+    (ErrorCode::ModelPublish, "model publish failed"),
     (ErrorCode::TrainingLaunch, "training launch failed"),
     (ErrorCode::TrainingJob, "training job failed"),
     (ErrorCode::WorkspaceState, "workspace state invalid"),
@@ -80,6 +84,8 @@ impl ErrorCode {
         Self::RuntimeLaunch,
         Self::ModelInvalid,
         Self::ModelMissingSlot,
+        Self::ModelExport,
+        Self::ModelPublish,
         Self::TrainingLaunch,
         Self::TrainingJob,
         Self::WorkspaceState,
@@ -205,8 +211,8 @@ mod tests {
         assert_eq!(
             actual,
             [
-                1001, 1002, 2001, 2002, 2003, 3001, 3002, 3003, 3004, 3005, 4001, 4002, 5001, 5002,
-                6001, 6002, 6003, 7001, 9001,
+                1001, 1002, 2001, 2002, 2003, 3001, 3002, 3003, 3004, 3005, 4001, 4002, 4003, 4004,
+                5001, 5002, 6001, 6002, 6003, 7001, 9001,
             ]
         );
     }
@@ -237,6 +243,8 @@ mod tests {
             (ErrorCode::RuntimeLaunch, "runtime launch failed"),
             (ErrorCode::ModelInvalid, "model invalid"),
             (ErrorCode::ModelMissingSlot, "model slot missing"),
+            (ErrorCode::ModelExport, "model export failed"),
+            (ErrorCode::ModelPublish, "model publish failed"),
             (ErrorCode::TrainingLaunch, "training launch failed"),
             (ErrorCode::TrainingJob, "training job failed"),
             (ErrorCode::WorkspaceState, "workspace state invalid"),
@@ -265,6 +273,8 @@ mod tests {
             (ErrorCode::RuntimeLaunch, ErrorCategory::Runtime),
             (ErrorCode::ModelInvalid, ErrorCategory::Model),
             (ErrorCode::ModelMissingSlot, ErrorCategory::Model),
+            (ErrorCode::ModelExport, ErrorCategory::Model),
+            (ErrorCode::ModelPublish, ErrorCategory::Model),
             (ErrorCode::TrainingLaunch, ErrorCategory::Training),
             (ErrorCode::TrainingJob, ErrorCategory::Training),
             (ErrorCode::WorkspaceState, ErrorCategory::Workspace),

@@ -455,3 +455,196 @@ pub async fn training_history() -> Result<Vec<TrainingRecord>, UiError> {
 pub async fn training_job(id: String) -> Result<JobView, UiError> {
     invoke("training_job", TrainingJobArgs { id }).await
 }
+
+/// The robot's answer to a policy load and the slot as it now stands.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadPolicyRequest {
+    pub slot: String,
+    #[serde(default)]
+    pub path: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadOutcome {
+    pub accepted: bool,
+    pub reason: Option<String>,
+    pub slot: Option<SlotSummary>,
+    pub uncertain: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FetchRequest {
+    pub repo: String,
+    #[serde(default)]
+    pub revision: Option<String>,
+    #[serde(default)]
+    pub file: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FetchSummary {
+    pub path: String,
+    pub repo: String,
+    pub revision: String,
+    pub commit: Option<String>,
+    pub file: String,
+    pub origin: String,
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub kind: Option<String>,
+    pub duration_s: Option<f64>,
+    pub schema_version: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ModelKind {
+    #[default]
+    Checkpoint,
+    Onnx,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ModelOrigin {
+    #[default]
+    Imported,
+    Exported,
+    Fetched,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelContract {
+    pub name: String,
+    pub observation: usize,
+    pub action: usize,
+    pub recurrent: bool,
+    pub layers: Option<usize>,
+    pub hidden: Option<usize>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelRecord {
+    pub id: String,
+    pub name: String,
+    pub file: String,
+    pub kind: ModelKind,
+    pub bytes: u64,
+    pub sha256: String,
+    pub imported_at: u64,
+    pub origin: ModelOrigin,
+    pub source: Option<String>,
+    pub task: Option<String>,
+    pub published: Option<String>,
+    pub contract: Option<ModelContract>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportRequest {
+    pub target: TrainingTarget,
+    pub task: String,
+    pub checkpoint: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum PublishKind {
+    #[default]
+    Episodic,
+    Perpetual,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PublishRequest {
+    pub root: String,
+    pub uv: String,
+    pub id: String,
+    pub repo: String,
+    pub kind: PublishKind,
+    pub duration_s: Option<f64>,
+}
+
+#[derive(Serialize)]
+struct ModelsListArgs {
+    query: Option<String>,
+}
+
+#[derive(Serialize)]
+struct ModelPathArgs {
+    path: String,
+}
+
+#[derive(Serialize)]
+struct ModelRenameArgs {
+    id: String,
+    name: String,
+}
+
+#[derive(Serialize)]
+struct ModelIdArgs {
+    id: String,
+}
+
+#[derive(Serialize)]
+struct ModelExportArgs {
+    request: ExportRequest,
+}
+
+#[derive(Serialize)]
+struct ModelPublishArgs {
+    request: PublishRequest,
+}
+
+#[derive(Serialize)]
+struct LoadPolicyArgs {
+    request: LoadPolicyRequest,
+}
+
+#[derive(Serialize)]
+struct FetchArgs {
+    request: FetchRequest,
+}
+
+pub async fn models_list(query: Option<String>) -> Result<Vec<ModelRecord>, UiError> {
+    invoke("models_list", ModelsListArgs { query }).await
+}
+
+pub async fn model_import(path: String) -> Result<ModelRecord, UiError> {
+    invoke("model_import", ModelPathArgs { path }).await
+}
+
+pub async fn model_rename(id: String, name: String) -> Result<ModelRecord, UiError> {
+    invoke("model_rename", ModelRenameArgs { id, name }).await
+}
+
+pub async fn model_delete(id: String) -> Result<(), UiError> {
+    invoke("model_delete", ModelIdArgs { id }).await
+}
+
+pub async fn model_path(id: String) -> Result<String, UiError> {
+    invoke("model_path", ModelIdArgs { id }).await
+}
+
+pub async fn model_export(request: ExportRequest) -> Result<ModelRecord, UiError> {
+    invoke("model_export", ModelExportArgs { request }).await
+}
+
+pub async fn model_publish(request: PublishRequest) -> Result<ModelRecord, UiError> {
+    invoke("model_publish", ModelPublishArgs { request }).await
+}
+
+pub async fn robot_load_policy(request: LoadPolicyRequest) -> Result<LoadOutcome, UiError> {
+    invoke("robot_load_policy", LoadPolicyArgs { request }).await
+}
+
+pub async fn fetch_policy(request: FetchRequest) -> Result<FetchSummary, UiError> {
+    invoke("fetch_policy", FetchArgs { request }).await
+}

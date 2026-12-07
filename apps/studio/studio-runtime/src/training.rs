@@ -529,7 +529,7 @@ fn labelled_number(line: &str, label: &str) -> Option<f64> {
     line.trim().strip_prefix(label)?.trim().parse().ok()
 }
 
-fn identifier(field: &str, value: &str) -> Result<()> {
+pub(crate) fn identifier(field: &str, value: &str) -> Result<()> {
     let valid = !value.is_empty()
         && value.len() <= 128
         && value.chars().all(|character| {
@@ -585,7 +585,7 @@ fn host_name(host: &str) -> Result<()> {
 }
 
 /// Quote one token for a POSIX remote shell.
-fn quote(token: &str) -> String {
+pub(crate) fn quote(token: &str) -> String {
     format!("'{}'", token.replace('\'', "'\\''"))
 }
 

@@ -18,6 +18,7 @@ use crate::api::{
 };
 use crate::copy::{TrainText, catalog};
 use crate::panel::Panel;
+use crate::widgets::facts;
 
 fn phase_label(phase: TrainingPhase, text: &TrainText) -> &'static str {
     match phase {
@@ -123,24 +124,6 @@ fn percent(progress: &TrainingProgress) -> f64 {
             (f64::from(done) / f64::from(total) * 100.0).clamp(0.0, 100.0)
         }
         _ => 0.0,
-    }
-}
-
-fn facts(fields: Vec<(&'static str, String)>) -> impl IntoView {
-    view! {
-        <dl class="session-facts">
-            {fields
-                .into_iter()
-                .map(|(label, value)| {
-                    view! {
-                        <div>
-                            <dt>{label}</dt>
-                            <dd>{value}</dd>
-                        </div>
-                    }
-                })
-                .collect_view()}
-        </dl>
     }
 }
 

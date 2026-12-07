@@ -7,15 +7,19 @@
 use tracing::info;
 
 mod commands;
+mod models;
 mod recording;
 mod session;
 mod simulation;
 mod training;
+mod workspace;
 
+pub use models::ModelState;
 pub use recording::{RecorderState, RecordingStarted, RecordingSummary};
 pub use session::{
-    ConnectRequest, FetchRequest, FetchSummary, IntentOutcome, IntentRequest, PolicySummary,
-    SessionFacts, SkillEdit, SkillSummary, SlotSummary, StudioState, TransportKind,
+    ConnectRequest, FetchRequest, FetchSummary, IntentOutcome, IntentRequest, LoadOutcome,
+    LoadPolicyRequest, PolicySummary, SessionFacts, SkillEdit, SkillSummary, SlotSummary,
+    StudioState, TransportKind,
 };
 pub use simulation::{SimFacts, SimLogs, SimPhase, SimRequest, SimState, SimStatus};
 pub use training::{
@@ -32,6 +36,7 @@ pub fn run() {
         .manage(SimState::new())
         .manage(RecorderState::new())
         .manage(TrainingState::new())
+        .manage(ModelState::new())
         .invoke_handler(tauri::generate_handler![
             commands::connect,
             commands::disconnect,
@@ -41,6 +46,7 @@ pub fn run() {
             commands::robot_intent,
             commands::robot_set_skill,
             commands::robot_remove_skill,
+            commands::robot_load_policy,
             commands::fetch_policy,
             commands::sim_start,
             commands::sim_stop,
@@ -55,6 +61,13 @@ pub fn run() {
             commands::training_checkpoints,
             commands::training_history,
             commands::training_job,
+            commands::models_list,
+            commands::model_import,
+            commands::model_rename,
+            commands::model_delete,
+            commands::model_path,
+            commands::model_export,
+            commands::model_publish,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Microduck Studio");

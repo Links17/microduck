@@ -4,8 +4,9 @@ Tauri 2 + Leptos 0.9 desktop workbench for one duck. The Connect panel talks to
 a robot over LAN or a Unix socket; the Simulate panel starts the `duck-body` +
 `robotd --sim` twin, gates an ONNX policy, and records `robot.state` to CSV; the
 Train panel runs `microduck_rl`'s own `uv run train` locally or over SSH and
-tracks its reward curve, checkpoints and history. Models and Deploy are still
-placeholders for their milestones.
+tracks its reward curve, checkpoints and history; Models imports, exports and
+publishes policies from a local library; Deploy fetches one from the Hub or loads
+a slot from a path the duck can see.
 
 The boundary and mechanisms live in
 [`docs/design/studio-app-design.md`](../../../docs/design/studio-app-design.md);
@@ -32,8 +33,10 @@ the one `cargo check -p studio-app` checks.
 - Tauri CLI 2.11 (2.12 raises its MSRV): `cargo install tauri-cli --version =2.11.0 --locked`
 - The host WebView stack Tauri needs (macOS: Xcode command-line tools;
   Linux: `webkit2gtk-4.1` and the Tauri prerequisites for your distro).
-- Training: a `microduck_rl` checkout with its `.venv` synced, and `uv` on
-  `PATH`; remote training additionally needs working key-based SSH.
+- Training and export: a `microduck_rl` checkout with its `.venv` synced, and
+  `uv` on `PATH`; remote runs additionally need working key-based SSH.
+- Publishing: Hugging Face credentials already present for `uv run publish`
+  (`hf auth login` or `HF_TOKEN`). The studio never stores a token.
 
 ## Run
 

@@ -369,22 +369,8 @@ fn lines(text: &str) -> Vec<String> {
 }
 
 /// The directory job records live in.
-///
-/// macOS keeps app data under `~/Library/Application Support`; other platforms
-/// follow XDG. The app is only bundled for macOS today, but the fallback keeps
-/// a Linux development build from writing somewhere surprising.
 fn default_root() -> PathBuf {
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default();
-    #[cfg(target_os = "macos")]
-    let base = home.join("Library/Application Support/Microduck Studio");
-    #[cfg(not(target_os = "macos"))]
-    let base = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".local/share"))
-        .join("microduck-studio");
-    base.join("training")
+    crate::workspace::training_dir()
 }
 
 fn now() -> u64 {
