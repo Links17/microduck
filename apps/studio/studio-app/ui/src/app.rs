@@ -13,6 +13,7 @@ use crate::api::{self, RobotStateView, SessionFacts};
 use crate::connect::ConnectPanel;
 use crate::copy::{PanelText, catalog};
 use crate::panel::Panel;
+use crate::simulate::SimulatePanel;
 use crate::theme::Theme;
 
 #[component]
@@ -135,6 +136,13 @@ pub fn App() -> impl IntoView {
                                 set_session=set_session
                                 robot_state=robot_state
                                 set_robot_state=set_robot_state
+                                locale=locale
+                            />
+                        }.into_any(),
+                        Panel::Simulate => view! {
+                            <SimulatePanel
+                                session=session
+                                set_session=set_session
                                 locale=locale
                             />
                         }.into_any(),

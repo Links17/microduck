@@ -16,6 +16,8 @@ mod copy;
 #[cfg(target_arch = "wasm32")]
 mod panel;
 #[cfg(target_arch = "wasm32")]
+mod simulate;
+#[cfg(target_arch = "wasm32")]
 mod tauri;
 #[cfg(target_arch = "wasm32")]
 mod theme;

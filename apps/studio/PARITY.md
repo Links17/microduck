@@ -11,9 +11,10 @@
 | Login, register, forgot password, avatar | `auth_*`, `account_*`, `avatar_picker` | out (local profile only) |
 | Runtime catalog, download, resume, SHA256 | `runtime_catalog/download/managed_runtime/package` | exact |
 | On-demand runtime components | Runtime manifest (`macos-arm64-cpu`, `*-cuda`, …) | exact |
-| Local ONNX simulation | `simulation_*`, embedded viewer script | approx (orchestrates `infer_policy.py`) |
+| Local ONNX simulation | `simulation_*`, embedded viewer script; `studio-runtime/src/sim.rs`, `ui/src/simulate.rs` | approx (orchestrates `duck-body` + `robotd --sim`) |
 | Checkpoint simulation | `simulation_backend`, `checkpoint_browser` | approx (orchestrates `infer_policy.py`) |
-| CSV / NPZ / XML inputs | AOT strings, `wonderduck_visuals.py` | exact (via `infer_policy.py --save-csv/--record`) |
+| ONNX contract gate (65→15, 61→14) | `studio-core/src/model`, mirrored from `duck-control/src/policy.rs` | exact |
+| CSV / NPZ / XML inputs | AOT strings, `wonderduck_visuals.py`; `studio-app/src-tauri/src/recording.rs` | approx (CSV recording; NPZ/XML input later) |
 | Speed multiplier, pause, stop | AOT strings, embedded viewer | approx |
 | Local NVIDIA training | `local_training`, `runtime_hardware` | approx (Linux only) |
 | SSH remote training | `ssh_cloud_*`, `wonderduck_remote_job.py` | exact |

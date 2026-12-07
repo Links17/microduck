@@ -1,11 +1,11 @@
 # The desktop studio
 
-**Status: under construction.** The shell and the Connect path are live; the
-runtime, simulation, training, model and deployment panels are still
-placeholders. This page owns the *desktop app's* boundary: what it talks to,
-what it downloads, and what it deliberately does not do. It is a workspace tool
-like `duckctl` — never cross-built into a release, excluded from
-`default-members`, and still covered by `cargo test --workspace`.
+**Status: under construction.** The shell, the Connect path, the runtime
+installer/supervisor and the simulation twin are live; training, models and
+deployment are still placeholders. This page owns the *desktop app's* boundary:
+what it talks to, what it downloads, and what it deliberately does not do. It is
+a workspace tool like `duckctl` — never cross-built into a release, excluded
+from `default-members`, and still covered by `cargo test --workspace`.
 
 ## What it is
 
@@ -81,6 +81,12 @@ The forwarder stops when the session generation changes, so a reconnect cannot
 leave an old stream writing into the new panel. Commands fail as
 `{code, message}`, with `code` from the shared numeric table.
 
+Three command families sit beside the robot calls. `sim_start` / `sim_stop` /
+`sim_status` own the twin described below; `inspect_model` runs the static ONNX
+gate and returns the accepted contract; `start_recording` /
+`stop_recording` own the CSV writer. Blocking process and file work runs on
+`spawn_blocking`, so a slow MuJoCo start cannot stall the WebView's event loop.
+
 The wasm side is split the same way. `ui/src/tauri.rs` is the only module that
 touches `window.__TAURI__` (`app.withGlobalTauri`); `ui/src/api.rs` mirrors the
 command payloads in camelCase and wraps each command. A plain browser has no
@@ -118,8 +124,10 @@ user's machine. The install path is one mechanism in `studio-runtime`:
   one writer across processes; `Store::gc` removes objects outside a caller's
   keep set and leaves partials alone.
 - `Supervisor` starts a sidecar in its own process group, reserves a port,
-  probes it with TCP, keeps a bounded stdout/stderr ring, restarts a crash only
-  within a budget, and stops the group with SIGTERM then SIGKILL.
+  probes readiness with TCP **or a Unix socket**, keeps a bounded stdout/stderr
+  ring, restarts a crash only within a budget, and stops the group with SIGTERM
+  then SIGKILL. The socket variant exists because `robotd --sim` publishes only
+  a Unix socket, not a health port.
 
 A failed transfer never exposes a visible component. A partial is a hidden
 resume point, not an installed artifact.
@@ -134,12 +142,40 @@ The studio orchestrates the existing twin; it does not reimplement MuJoCo.
 path, not a physics engine. A Rust scene renderer is post-v1 and must be
 validated against `infer_policy.py --save-csv`.
 
+`studio-runtime::Simulation` starts the two halves in the order that matters:
+the MuJoCo body first, then the daemon, both supervised. It reserves the body
+port, substitutes it into `robotd --sim 127.0.0.1:<port>`, and waits for the
+daemon's Unix socket. A failure on either half stops both, and the body's port
+is chosen per run so two twins do not collide. The shell then connects that
+socket through the ordinary `StudioState` path — simulation is a transport, not
+a second RPC stack. `sim_stop` closes the session only if it is the twin's
+socket; a real robot connected in the meantime is left alone.
+
+The **model gate** is static and pure. `studio-core::model` reads only the ONNX
+graph's declared inputs and outputs (a small protobuf reader, no ONNX Runtime
+dependency) and accepts two contracts: `mouth-v1` (65 observations → 15
+actions) and `legacy` (61 → 14, what `robotd` deploys today). It enforces float32
+tensors, a batch of one, a feed-forward `obs -> action` graph or the explicit
+state `obs/h_in/c_in -> actions/h_out/c_out` LSTM graph, matching positive
+state shapes, and the 1,048,576-element state limit. The rules mirror
+`duck-control`'s load-time check; `robotd` remains the final gate because a
+declared graph can still fail to run.
+
+The **CSV recorder** follows the session's `robot.state` watch, so it records
+the same snapshots the UI shows and stops when the session is replaced. Its
+schema is fixed at 50 columns — time, policy, loop, movement, safety, gravity,
+odometry, fifteen joints and fifteen targets — and missing facts are blank, not
+shifted. `stop_recording` flushes and reports the row count. NPZ input and
+checkpoint simulation remain on the milestone list.
+
 ## Models and deployment
 
-A model is a `.pt` checkpoint, an imported ONNX, or a published policy. Export
-uses `microduck_rl scripts/export.py`; publishing uses `microduck_rl publish`
-to the Hub. The robot fetches with `policy.fetch` and switches with
-`robot.loadPolicy` or `robot.setSkill` — the channel owned by
+A model is a `.pt` checkpoint, an imported ONNX, or a published policy. Import
+passes through the static gate above before the studio offers it, so a wrong
+observation or action width is refused with both shapes rather than at the
+robot. Export uses `microduck_rl scripts/export.py`; publishing uses
+`microduck_rl publish` to the Hub. The robot fetches with `policy.fetch` and
+switches with `robot.loadPolicy` or `robot.setSkill` — the channel owned by
 [`policy-channel-design.md`](policy-channel-design.md). Policies are unsigned;
 the studio shows provenance and SHA256 and asks for confirmation rather than
 inventing a signing scheme.

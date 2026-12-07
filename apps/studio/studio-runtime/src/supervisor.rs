@@ -13,7 +13,7 @@
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read};
 use std::net::{TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -86,10 +86,16 @@ pub enum Status {
     Failed,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum HealthCheck {
+    Tcp(u16),
+    Unix(PathBuf),
+}
+
 pub struct Supervisor {
     spec: LaunchSpec,
     config: SupervisorConfig,
-    port: u16,
+    health_check: HealthCheck,
     child: Option<Child>,
     status: Status,
     last_exit: Option<ExitStatus>,
@@ -99,30 +105,56 @@ pub struct Supervisor {
 }
 
 impl Supervisor {
-    /// Reserve a port (unless the spec names one) and prepare to launch.
+    /// Reserve a port (unless the spec names one) and prepare to launch. Readiness
+    /// is a TCP connect to that port.
     pub fn new(spec: LaunchSpec, config: SupervisorConfig) -> Result<Self> {
         let port = match spec.port {
             Some(port) => port,
             None => reserve_port()?,
         };
-        Ok(Self {
+        Ok(Self::build(
             spec,
-            config: SupervisorConfig {
+            HealthCheck::Tcp(port),
+            SupervisorConfig {
                 log_lines: config.log_lines.max(1),
                 ..config
             },
-            port,
+        ))
+    }
+
+    /// A child whose readiness is a Unix socket, such as `robotd --sim`. No port is
+    /// reserved and `{port}` is not meaningful in the arguments.
+    pub fn unix(spec: LaunchSpec, socket: PathBuf, config: SupervisorConfig) -> Result<Self> {
+        Ok(Self::build(
+            spec,
+            HealthCheck::Unix(socket),
+            SupervisorConfig {
+                log_lines: config.log_lines.max(1),
+                ..config
+            },
+        ))
+    }
+
+    fn build(spec: LaunchSpec, health_check: HealthCheck, config: SupervisorConfig) -> Self {
+        Self {
+            spec,
+            config,
+            health_check,
             child: None,
             status: Status::Stopped,
             last_exit: None,
             started_at: None,
             restarts: VecDeque::new(),
             logs: Arc::new(Mutex::new(VecDeque::new())),
-        })
+        }
     }
 
-    pub fn port(&self) -> u16 {
-        self.port
+    /// The reserved TCP port, when readiness is a TCP connect.
+    pub fn port(&self) -> Option<u16> {
+        match self.health_check {
+            HealthCheck::Tcp(port) => Some(port),
+            HealthCheck::Unix(_) => None,
+        }
     }
 
     pub fn status(&self) -> Status {
@@ -138,21 +170,21 @@ impl Supervisor {
     }
 
     /// Start the sidecar. Idempotent while it is running.
-    pub fn start(&mut self) -> Result<u16> {
+    pub fn start(&mut self) -> Result<()> {
         if self.child.is_some() {
-            return Ok(self.port);
+            return Ok(());
         }
         self.restarts.clear();
         self.spawn()
     }
 
-    /// Wait until the sidecar's port accepts a connection.
-    pub fn wait_ready(&mut self) -> Result<u16> {
+    /// Wait until the sidecar is reachable.
+    pub fn wait_ready(&mut self) -> Result<()> {
         let deadline = Instant::now() + self.config.ready_timeout;
         loop {
             if self.health() {
                 self.status = Status::Running;
-                return Ok(self.port);
+                return Ok(());
             }
             self.poll()?;
             if matches!(self.status, Status::Failed | Status::Stopped) {
@@ -168,10 +200,15 @@ impl Supervisor {
         }
     }
 
-    /// One TCP connect to the reserved port.
+    /// One connect to the readiness endpoint.
     pub fn health(&self) -> bool {
-        let address = std::net::SocketAddr::from(([127, 0, 0, 1], self.port));
-        TcpStream::connect_timeout(&address, self.config.health_timeout).is_ok()
+        match &self.health_check {
+            HealthCheck::Tcp(port) => {
+                let address = std::net::SocketAddr::from(([127, 0, 0, 1], *port));
+                TcpStream::connect_timeout(&address, self.config.health_timeout).is_ok()
+            }
+            HealthCheck::Unix(socket) => unix_connect(socket, self.config.health_timeout),
+        }
     }
 
     /// Reap a finished child and restart it while the budget allows.
@@ -211,12 +248,12 @@ impl Supervisor {
         }
         if (self.restarts.len() as u32) < self.config.max_restarts {
             self.restarts.push_back(now);
-            warn!(?exit, port = self.port, "sidecar exited; restarting");
+            warn!(?exit, port = ?self.port(), "sidecar exited; restarting");
             self.spawn()?;
             return Ok(self.status);
         }
         self.status = Status::Failed;
-        warn!(?exit, port = self.port, "sidecar restart budget exhausted");
+        warn!(?exit, port = ?self.port(), "sidecar restart budget exhausted");
         Ok(self.status)
     }
 
@@ -227,7 +264,7 @@ impl Supervisor {
             self.status = Status::Stopped;
             return Ok(());
         };
-        info!(port = self.port, pid = child.id(), "stopping the sidecar");
+        info!(port = ?self.port(), pid = child.id(), "stopping the sidecar");
         #[cfg(unix)]
         signal_group(&child, libc::SIGTERM);
         #[cfg(not(unix))]
@@ -260,8 +297,8 @@ impl Supervisor {
             .unwrap_or_default()
     }
 
-    fn spawn(&mut self) -> Result<u16> {
-        let port = self.port.to_string();
+    fn spawn(&mut self) -> Result<()> {
+        let port = self.port().map(|port| port.to_string()).unwrap_or_default();
         let args: Vec<String> = self
             .spec
             .args
@@ -292,14 +329,14 @@ impl Supervisor {
         }
         info!(
             program = %self.spec.program.display(),
-            port = self.port,
+            port = ?self.port(),
             pid = child.id(),
             "sidecar started"
         );
         self.child = Some(child);
         self.status = Status::Running;
         self.started_at = Some(Instant::now());
-        Ok(self.port)
+        Ok(())
     }
 }
 
@@ -350,6 +387,18 @@ fn signal_group(child: &Child, signal: i32) {
     }
 }
 
+#[cfg(unix)]
+fn unix_connect(path: &Path, _timeout: Duration) -> bool {
+    // A local socket either accepts immediately or refuses; a connect timeout is
+    // not needed, and `UnixStream` has no connect_timeout to offer.
+    std::os::unix::net::UnixStream::connect(path).is_ok()
+}
+
+#[cfg(not(unix))]
+fn unix_connect(_path: &Path, _timeout: Duration) -> bool {
+    false
+}
+
 fn launch_error(message: impl Into<String>) -> Error {
     Error::with_code(ErrorCode::RuntimeLaunch, message.into())
 }
@@ -368,12 +417,28 @@ mod tests {
             &source,
             r#"
 use std::net::TcpListener;
+use std::os::unix::net::UnixListener;
 fn main() {
-    let port: u16 = std::env::args().nth(1).expect("a port").parse().expect("a number");
-    let listener = TcpListener::bind(("127.0.0.1", port)).expect("bind");
-    println!("ready on {port}");
-    for stream in listener.incoming() {
-        drop(stream);
+    let mut args = std::env::args().skip(1);
+    match args.next().as_deref() {
+        Some("tcp") => {
+            let port: u16 = args.next().expect("a port").parse().expect("a number");
+            let listener = TcpListener::bind(("127.0.0.1", port)).expect("bind");
+            println!("ready on {port}");
+            for stream in listener.incoming() {
+                drop(stream);
+            }
+        }
+        Some("unix") => {
+            let path = args.next().expect("a socket path");
+            let _ = std::fs::remove_file(&path);
+            let listener = UnixListener::bind(&path).expect("bind");
+            println!("ready on {path}");
+            for stream in listener.incoming() {
+                drop(stream);
+            }
+        }
+        _ => std::process::exit(2),
     }
 }
 "#,
@@ -405,7 +470,7 @@ fn main() {
     #[test]
     fn a_sidecar_becomes_healthy_keeps_its_logs_and_stops() {
         let (_directory, program) = build_sidecar();
-        let spec = LaunchSpec::new(program).arg("{port}");
+        let spec = LaunchSpec::new(program).arg("tcp").arg("{port}");
         let mut supervisor = Supervisor::new(
             spec,
             SupervisorConfig {
@@ -415,7 +480,8 @@ fn main() {
         )
         .unwrap();
 
-        let port = supervisor.start().unwrap();
+        supervisor.start().unwrap();
+        let port = supervisor.port().expect("a TCP health check");
         assert!(port > 0);
         supervisor.wait_ready().unwrap();
         assert!(supervisor.health());
@@ -462,7 +528,7 @@ fn main() {
     fn the_reserved_port_is_bindable_before_launch() {
         let spec = LaunchSpec::new("/bin/true");
         let supervisor = Supervisor::new(spec, SupervisorConfig::default()).unwrap();
-        let listener = TcpListener::bind(("127.0.0.1", supervisor.port()));
+        let listener = TcpListener::bind(("127.0.0.1", supervisor.port().unwrap()));
         assert!(listener.is_ok(), "the reserved port is not bindable");
     }
 
@@ -472,5 +538,33 @@ fn main() {
         let mut supervisor = Supervisor::new(spec, SupervisorConfig::default()).unwrap();
         supervisor.stop().unwrap();
         assert_eq!(supervisor.status(), Status::Stopped);
+    }
+
+    #[test]
+    fn a_unix_socket_sidecar_becomes_ready_and_stops() {
+        let (directory, program) = build_sidecar();
+        let socket = directory.path().join("robot.sock");
+        let spec = LaunchSpec::new(program)
+            .arg("unix")
+            .arg(socket.to_string_lossy());
+        let mut supervisor = Supervisor::unix(
+            spec,
+            socket.clone(),
+            SupervisorConfig {
+                max_restarts: 0,
+                ..SupervisorConfig::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(supervisor.port(), None);
+
+        supervisor.start().unwrap();
+        supervisor.wait_ready().unwrap();
+        assert!(socket.exists());
+        wait_for_log(&supervisor, "ready on");
+
+        supervisor.stop().unwrap();
+        assert_eq!(supervisor.status(), Status::Stopped);
+        assert!(!supervisor.health());
     }
 }

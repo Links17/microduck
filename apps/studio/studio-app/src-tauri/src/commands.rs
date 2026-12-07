@@ -1,17 +1,22 @@
 //! The Tauri command boundary. Each command is a thin wrapper over
 //! [`StudioState`]; the UI never sees a JSON-RPC envelope.
 
+use std::path::{Path, PathBuf};
+
 use serde::Serialize;
 use serde_json::json;
-use studio_core::Error;
+use studio_core::model;
+use studio_core::{Error, ErrorCode};
 use tauri::{AppHandle, Emitter, State};
 use tokio::sync::broadcast;
 use tracing::{debug, warn};
 
+use crate::recording::{RecorderState, RecordingStarted, RecordingSummary};
 use crate::session::{
     ConnectRequest, FetchRequest, FetchSummary, IntentOutcome, IntentRequest, PolicySummary,
     SessionFacts, SkillSummary, StudioState,
 };
+use crate::simulation::{SimFacts, SimRequest, SimState, SimStatus};
 
 /// A failure the UI can show as `[code] message`.
 #[derive(Clone, Debug, Serialize)]
@@ -81,6 +86,178 @@ pub async fn fetch_policy(
     Ok(state.fetch_policy(request).await?)
 }
 
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SimStart {
+    pub simulation: SimFacts,
+    pub session: Option<SessionFacts>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SimStopped {
+    pub session: Option<SessionFacts>,
+}
+
+#[tauri::command]
+pub async fn sim_start(
+    app: AppHandle,
+    state: State<'_, StudioState>,
+    sims: State<'_, SimState>,
+    request: SimRequest,
+) -> Result<SimStart, CommandError> {
+    let state = state.inner().clone();
+    let sims = sims.inner().clone();
+    let start = sims.clone();
+    let facts = blocking(move || start.start(request)).await?;
+
+    let session = match state
+        .connect(ConnectRequest::Unix {
+            socket: facts.socket.clone(),
+        })
+        .await
+    {
+        Ok(session) => session,
+        Err(error) => {
+            let _ = blocking(move || sims.stop()).await;
+            return Err(error.into());
+        }
+    };
+    start_forwarding(&app, &state, session.generation).await?;
+    Ok(SimStart {
+        simulation: facts,
+        session: Some(session),
+    })
+}
+
+#[tauri::command]
+pub async fn sim_stop(
+    state: State<'_, StudioState>,
+    sims: State<'_, SimState>,
+) -> Result<SimStopped, CommandError> {
+    let sims = sims.inner().clone();
+    let socket = {
+        let sims = sims.clone();
+        blocking(move || sims.socket()).await?
+    };
+    if let Some(socket) = socket {
+        let current = state.current().await;
+        let sim_session = current.is_some_and(|facts| {
+            facts.kind == crate::session::TransportKind::Unix && facts.endpoint == socket
+        });
+        if sim_session {
+            state.disconnect().await;
+        }
+    }
+    blocking(move || sims.stop()).await?;
+    Ok(SimStopped {
+        session: state.current().await,
+    })
+}
+
+#[tauri::command]
+pub async fn sim_status(sims: State<'_, SimState>) -> Result<SimStatus, CommandError> {
+    let sims = sims.inner().clone();
+    blocking(move || sims.status()).await
+}
+
+/// What the static model gate accepted.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelShape {
+    pub path: String,
+    pub contract: String,
+    pub observation: usize,
+    pub action: usize,
+    pub recurrent: bool,
+    pub layers: Option<usize>,
+    pub hidden: Option<usize>,
+}
+
+const MAX_MODEL_BYTES: u64 = 64 * 1024 * 1024;
+
+#[tauri::command]
+pub async fn inspect_model(path: String) -> Result<ModelShape, CommandError> {
+    let path = PathBuf::from(path.trim());
+    blocking(move || inspect(&path)).await
+}
+
+fn inspect(path: &Path) -> studio_core::Result<ModelShape> {
+    let metadata = std::fs::metadata(path).map_err(|error| model_error(path, error))?;
+    if metadata.len() > MAX_MODEL_BYTES {
+        return Err(Error::with_code(
+            ErrorCode::ModelInvalid,
+            format!(
+                "{} is {} bytes; the policy gate reads at most {MAX_MODEL_BYTES}",
+                path.display(),
+                metadata.len()
+            ),
+        ));
+    }
+    let bytes = std::fs::read(path).map_err(|error| model_error(path, error))?;
+    let parsed = model::parse(&bytes)?;
+    let shape = model::check(&parsed)?;
+    Ok(ModelShape {
+        path: path.to_string_lossy().into_owned(),
+        contract: shape.contract.name.to_owned(),
+        observation: shape.contract.observation,
+        action: shape.contract.action,
+        recurrent: shape.recurrent,
+        layers: shape.state.map(|state| state.layers),
+        hidden: shape.state.map(|state| state.hidden),
+    })
+}
+
+fn model_error(path: &Path, error: std::io::Error) -> Error {
+    Error::with_code(
+        ErrorCode::ModelInvalid,
+        format!("reading {}: {error}", path.display()),
+    )
+}
+
+#[tauri::command]
+pub async fn start_recording(
+    state: State<'_, StudioState>,
+    recorder: State<'_, RecorderState>,
+    path: String,
+) -> Result<RecordingStarted, CommandError> {
+    let path = path.trim();
+    if path.is_empty() {
+        return Err(
+            Error::with_code(ErrorCode::WorkspaceRequest, "a recording path is required").into(),
+        );
+    }
+    let Some((generation, states, _)) = state.channels().await else {
+        return Err(Error::with_code(
+            ErrorCode::WorkspaceNoSession,
+            "connect a robot before recording",
+        )
+        .into());
+    };
+    Ok(recorder
+        .start(generation, states, PathBuf::from(path))
+        .await?)
+}
+
+#[tauri::command]
+pub async fn stop_recording(
+    recorder: State<'_, RecorderState>,
+) -> Result<Option<RecordingSummary>, CommandError> {
+    Ok(recorder.stop().await?)
+}
+
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> studio_core::Result<T> + Send + 'static,
+) -> std::result::Result<T, CommandError> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|error| CommandError {
+            code: ErrorCode::Internal.as_u32(),
+            message: format!("background task failed: {error}"),
+        })?
+        .map_err(Into::into)
+}
+
 /// Forward the session's live channels to the webview until a newer session
 /// replaces it. State arrives as `robot-state`; everything else as
 /// `robot-notification`.
@@ -129,4 +306,45 @@ async fn start_forwarding(
         debug!(generation, "robot event forwarder stopped");
     });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture(name: &str) -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../../duck-control/tests/fixtures")
+            .join(name)
+    }
+
+    #[test]
+    fn the_daemon_fixture_passes_through_the_command_path() {
+        let shape = inspect(&fixture("lstm.onnx")).unwrap();
+        assert_eq!(shape.contract, "legacy");
+        assert_eq!(shape.observation, 61);
+        assert_eq!(shape.action, 14);
+        assert!(shape.recurrent);
+        assert_eq!(shape.layers, Some(1));
+        assert_eq!(shape.hidden, Some(2));
+    }
+
+    #[test]
+    fn a_wrong_width_fixture_is_refused_with_both_contracts() {
+        let error = inspect(&fixture("bad_width.onnx")).unwrap_err();
+        assert_eq!(error.code().as_u32(), 4001);
+        assert!(
+            error
+                .to_string()
+                .contains("expected 65 (mouth-v1) or 61 (legacy)"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn an_unreadable_path_is_a_model_error() {
+        let error = inspect(Path::new("/nonexistent/policy.onnx")).unwrap_err();
+        assert_eq!(error.code().as_u32(), 4001);
+        assert!(error.to_string().contains("reading"), "{error}");
+    }
 }

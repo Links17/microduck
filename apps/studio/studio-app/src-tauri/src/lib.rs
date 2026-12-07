@@ -7,12 +7,16 @@
 use tracing::info;
 
 mod commands;
+mod recording;
 mod session;
+mod simulation;
 
+pub use recording::{RecorderState, RecordingStarted, RecordingSummary};
 pub use session::{
     ConnectRequest, FetchRequest, FetchSummary, IntentOutcome, IntentRequest, PolicySummary,
     SessionFacts, SkillSummary, SlotSummary, StudioState, TransportKind,
 };
+pub use simulation::{SimFacts, SimLogs, SimPhase, SimRequest, SimState, SimStatus};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -20,6 +24,8 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(StudioState::new())
+        .manage(SimState::new())
+        .manage(RecorderState::new())
         .invoke_handler(tauri::generate_handler![
             commands::connect,
             commands::disconnect,
@@ -28,6 +34,12 @@ pub fn run() {
             commands::robot_skills,
             commands::robot_intent,
             commands::fetch_policy,
+            commands::sim_start,
+            commands::sim_stop,
+            commands::sim_status,
+            commands::inspect_model,
+            commands::start_recording,
+            commands::stop_recording,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Microduck Studio");

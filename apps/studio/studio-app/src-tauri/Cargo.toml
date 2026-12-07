@@ -26,8 +26,12 @@ duck-ipc-proto = { path = "../../../../duck-ipc-proto" }
 studio-core = { path = "../../studio-core" }
 studio-logging = { path = "../../studio-logging" }
 studio-robot = { path = "../../studio-robot", features = ["webrtc"] }
+studio-runtime = { path = "../../studio-runtime" }
 tauri = { version = "~2.11", features = [] }
-tokio = { workspace = true, features = ["sync", "time", "rt", "macros"] }
+tokio = { workspace = true, features = ["sync", "time", "rt", "macros", "fs", "io-util"] }
 tracing = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3"

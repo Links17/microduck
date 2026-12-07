@@ -7527,8 +7527,10 @@ dependencies = [
  "studio-core",
  "studio-logging",
  "studio-robot",
+ "studio-runtime",
  "tauri",
  "tauri-build",
+ "tempfile",
  "tokio",
  "tracing",
 ]
