@@ -1,32 +1,33 @@
 /// Stable numeric codes the UI, logs and support can match on. The range says
 /// where the failure came from; the exact value never changes once shipped.
+#[repr(u16)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ErrorCode {
     // 1000–1999 — transport
-    TransportIo,
-    TransportClosed,
+    TransportIo = 1001,
+    TransportClosed = 1002,
     // 2000–2999 — protocol and RPC
-    ProtocolMalformed,
-    RpcTimeout,
-    RpcRejected,
+    ProtocolMalformed = 2001,
+    RpcTimeout = 2002,
+    RpcRejected = 2003,
     // 3000–3999 — runtime components
-    RuntimeManifest,
-    RuntimeInstall,
-    RuntimeChecksum,
-    RuntimeDisk,
-    RuntimeLaunch,
+    RuntimeManifest = 3001,
+    RuntimeInstall = 3002,
+    RuntimeChecksum = 3003,
+    RuntimeDisk = 3004,
+    RuntimeLaunch = 3005,
     // 4000–4999 — models and policies
-    ModelInvalid,
-    ModelMissingSlot,
+    ModelInvalid = 4001,
+    ModelMissingSlot = 4002,
     // 5000–5999 — training
-    TrainingLaunch,
-    TrainingJob,
+    TrainingLaunch = 5001,
+    TrainingJob = 5002,
     // 6000–6999 — workspace and UI
-    WorkspaceState,
+    WorkspaceState = 6001,
     // 7000–7999 — logging and telemetry
-    LoggingInit,
+    LoggingInit = 7001,
     // 9000–9999 — internal
-    Internal,
+    Internal = 9001,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -40,6 +41,26 @@ pub enum ErrorCategory {
     Logging,
     Internal,
 }
+
+const DESCRIPTIONS: &[(ErrorCode, &str)] = &[
+    (ErrorCode::TransportIo, "transport I/O failed"),
+    (ErrorCode::TransportClosed, "transport closed"),
+    (ErrorCode::ProtocolMalformed, "malformed protocol message"),
+    (ErrorCode::RpcTimeout, "RPC request timed out"),
+    (ErrorCode::RpcRejected, "RPC request rejected"),
+    (ErrorCode::RuntimeManifest, "runtime manifest invalid"),
+    (ErrorCode::RuntimeInstall, "runtime install failed"),
+    (ErrorCode::RuntimeChecksum, "runtime checksum mismatch"),
+    (ErrorCode::RuntimeDisk, "insufficient disk space"),
+    (ErrorCode::RuntimeLaunch, "runtime launch failed"),
+    (ErrorCode::ModelInvalid, "model invalid"),
+    (ErrorCode::ModelMissingSlot, "model slot missing"),
+    (ErrorCode::TrainingLaunch, "training launch failed"),
+    (ErrorCode::TrainingJob, "training job failed"),
+    (ErrorCode::WorkspaceState, "workspace state invalid"),
+    (ErrorCode::LoggingInit, "logging initialization failed"),
+    (ErrorCode::Internal, "internal error"),
+];
 
 impl ErrorCode {
     pub const ALL: &'static [Self] = &[
@@ -63,66 +84,28 @@ impl ErrorCode {
     ];
 
     pub const fn as_u32(self) -> u32 {
-        match self {
-            Self::TransportIo => 1001,
-            Self::TransportClosed => 1002,
-            Self::ProtocolMalformed => 2001,
-            Self::RpcTimeout => 2002,
-            Self::RpcRejected => 2003,
-            Self::RuntimeManifest => 3001,
-            Self::RuntimeInstall => 3002,
-            Self::RuntimeChecksum => 3003,
-            Self::RuntimeDisk => 3004,
-            Self::RuntimeLaunch => 3005,
-            Self::ModelInvalid => 4001,
-            Self::ModelMissingSlot => 4002,
-            Self::TrainingLaunch => 5001,
-            Self::TrainingJob => 5002,
-            Self::WorkspaceState => 6001,
-            Self::LoggingInit => 7001,
-            Self::Internal => 9001,
-        }
+        self as u32
     }
 
     pub const fn category(self) -> ErrorCategory {
-        match self {
-            Self::TransportIo | Self::TransportClosed => ErrorCategory::Transport,
-            Self::ProtocolMalformed | Self::RpcTimeout | Self::RpcRejected => {
-                ErrorCategory::Protocol
-            }
-            Self::RuntimeManifest
-            | Self::RuntimeInstall
-            | Self::RuntimeChecksum
-            | Self::RuntimeDisk
-            | Self::RuntimeLaunch => ErrorCategory::Runtime,
-            Self::ModelInvalid | Self::ModelMissingSlot => ErrorCategory::Model,
-            Self::TrainingLaunch | Self::TrainingJob => ErrorCategory::Training,
-            Self::WorkspaceState => ErrorCategory::Workspace,
-            Self::LoggingInit => ErrorCategory::Logging,
-            Self::Internal => ErrorCategory::Internal,
+        match self.as_u32() / 1000 {
+            1 => ErrorCategory::Transport,
+            2 => ErrorCategory::Protocol,
+            3 => ErrorCategory::Runtime,
+            4 => ErrorCategory::Model,
+            5 => ErrorCategory::Training,
+            6 => ErrorCategory::Workspace,
+            7 => ErrorCategory::Logging,
+            _ => ErrorCategory::Internal,
         }
     }
 
-    pub const fn description(self) -> &'static str {
-        match self {
-            Self::TransportIo => "transport I/O failed",
-            Self::TransportClosed => "transport closed",
-            Self::ProtocolMalformed => "malformed protocol message",
-            Self::RpcTimeout => "RPC request timed out",
-            Self::RpcRejected => "RPC request rejected",
-            Self::RuntimeManifest => "runtime manifest invalid",
-            Self::RuntimeInstall => "runtime install failed",
-            Self::RuntimeChecksum => "runtime checksum mismatch",
-            Self::RuntimeDisk => "insufficient disk space",
-            Self::RuntimeLaunch => "runtime launch failed",
-            Self::ModelInvalid => "model invalid",
-            Self::ModelMissingSlot => "model slot missing",
-            Self::TrainingLaunch => "training launch failed",
-            Self::TrainingJob => "training job failed",
-            Self::WorkspaceState => "workspace state invalid",
-            Self::LoggingInit => "logging initialization failed",
-            Self::Internal => "internal error",
-        }
+    pub fn description(self) -> &'static str {
+        DESCRIPTIONS
+            .iter()
+            .find(|(code, _)| *code == self)
+            .map(|(_, description)| *description)
+            .unwrap_or("unknown error")
     }
 }
 
@@ -208,6 +191,81 @@ mod tests {
     fn codes_are_unique() {
         let codes: HashSet<u32> = ErrorCode::ALL.iter().map(|code| code.as_u32()).collect();
         assert_eq!(codes.len(), ErrorCode::ALL.len());
+    }
+
+    #[test]
+    fn published_codes_are_stable() {
+        let actual: Vec<u32> = ErrorCode::ALL.iter().map(|code| code.as_u32()).collect();
+        assert_eq!(
+            actual,
+            [
+                1001, 1002, 2001, 2002, 2003, 3001, 3002, 3003, 3004, 3005, 4001, 4002, 5001, 5002,
+                6001, 7001, 9001,
+            ]
+        );
+    }
+
+    #[test]
+    fn every_code_has_a_description() {
+        for code in ErrorCode::ALL {
+            assert_ne!(
+                code.description(),
+                "unknown error",
+                "{code} has no description"
+            );
+        }
+    }
+
+    #[test]
+    fn descriptions_are_the_published_wording() {
+        let expected = [
+            (ErrorCode::TransportIo, "transport I/O failed"),
+            (ErrorCode::TransportClosed, "transport closed"),
+            (ErrorCode::ProtocolMalformed, "malformed protocol message"),
+            (ErrorCode::RpcTimeout, "RPC request timed out"),
+            (ErrorCode::RpcRejected, "RPC request rejected"),
+            (ErrorCode::RuntimeManifest, "runtime manifest invalid"),
+            (ErrorCode::RuntimeInstall, "runtime install failed"),
+            (ErrorCode::RuntimeChecksum, "runtime checksum mismatch"),
+            (ErrorCode::RuntimeDisk, "insufficient disk space"),
+            (ErrorCode::RuntimeLaunch, "runtime launch failed"),
+            (ErrorCode::ModelInvalid, "model invalid"),
+            (ErrorCode::ModelMissingSlot, "model slot missing"),
+            (ErrorCode::TrainingLaunch, "training launch failed"),
+            (ErrorCode::TrainingJob, "training job failed"),
+            (ErrorCode::WorkspaceState, "workspace state invalid"),
+            (ErrorCode::LoggingInit, "logging initialization failed"),
+            (ErrorCode::Internal, "internal error"),
+        ];
+        for (code, description) in expected {
+            assert_eq!(code.description(), description, "{code}");
+        }
+    }
+
+    #[test]
+    fn categories_follow_the_code_range() {
+        let expected = [
+            (ErrorCode::TransportIo, ErrorCategory::Transport),
+            (ErrorCode::TransportClosed, ErrorCategory::Transport),
+            (ErrorCode::ProtocolMalformed, ErrorCategory::Protocol),
+            (ErrorCode::RpcTimeout, ErrorCategory::Protocol),
+            (ErrorCode::RpcRejected, ErrorCategory::Protocol),
+            (ErrorCode::RuntimeManifest, ErrorCategory::Runtime),
+            (ErrorCode::RuntimeInstall, ErrorCategory::Runtime),
+            (ErrorCode::RuntimeChecksum, ErrorCategory::Runtime),
+            (ErrorCode::RuntimeDisk, ErrorCategory::Runtime),
+            (ErrorCode::RuntimeLaunch, ErrorCategory::Runtime),
+            (ErrorCode::ModelInvalid, ErrorCategory::Model),
+            (ErrorCode::ModelMissingSlot, ErrorCategory::Model),
+            (ErrorCode::TrainingLaunch, ErrorCategory::Training),
+            (ErrorCode::TrainingJob, ErrorCategory::Training),
+            (ErrorCode::WorkspaceState, ErrorCategory::Workspace),
+            (ErrorCode::LoggingInit, ErrorCategory::Logging),
+            (ErrorCode::Internal, ErrorCategory::Internal),
+        ];
+        for (code, category) in expected {
+            assert_eq!(code.category(), category, "{code}");
+        }
     }
 
     #[test]
