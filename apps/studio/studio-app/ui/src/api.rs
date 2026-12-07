@@ -315,3 +315,143 @@ pub async fn start_recording(path: String) -> Result<RecordingStarted, UiError> 
 pub async fn stop_recording() -> Result<Option<RecordingSummary>, UiError> {
     invoke_no_args("stop_recording").await
 }
+
+/// Where a training run executes, mirroring `studio_runtime::TrainingTarget`.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum TrainingTarget {
+    Local { uv: String, root: String },
+    Ssh { host: String, root: String },
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TrainingResume {
+    pub run: String,
+    pub checkpoint: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TrainingRequest {
+    pub target: TrainingTarget,
+    pub task: String,
+    pub iterations: u32,
+    pub num_envs: u32,
+    pub seed: u64,
+    pub save_interval: u32,
+    pub resume: Option<TrainingResume>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum TrainingPhase {
+    #[default]
+    Running,
+    Stopped,
+    Failed,
+    Interrupted,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TrainingRecord {
+    pub id: String,
+    pub task: String,
+    pub target: TrainingTarget,
+    pub iterations: u32,
+    pub num_envs: u32,
+    pub seed: u64,
+    pub save_interval: u32,
+    pub run_name: String,
+    pub started_at: u64,
+    pub finished_at: Option<u64>,
+    pub phase: TrainingPhase,
+    pub log_file: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TrainingProgress {
+    pub iteration: Option<u32>,
+    pub total: Option<u32>,
+    pub mean_reward: Option<f64>,
+    pub mean_episode_length: Option<f64>,
+    pub eta: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CurvePoint {
+    pub iteration: u32,
+    pub reward: f64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TrainingView {
+    pub record: TrainingRecord,
+    pub progress: TrainingProgress,
+    pub curve: Vec<CurvePoint>,
+    pub logs: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TrainingStatus {
+    pub running: bool,
+    pub view: Option<TrainingView>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct JobView {
+    pub record: TrainingRecord,
+    pub progress: TrainingProgress,
+    pub curve: Vec<CurvePoint>,
+    pub checkpoints: Vec<u32>,
+    pub logs: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct TrainingTargetArgs {
+    target: TrainingTarget,
+}
+
+#[derive(Serialize)]
+struct TrainingStartArgs {
+    request: TrainingRequest,
+}
+
+#[derive(Serialize)]
+struct TrainingJobArgs {
+    id: String,
+}
+
+pub async fn training_tasks(target: TrainingTarget) -> Result<Vec<String>, UiError> {
+    invoke("training_tasks", TrainingTargetArgs { target }).await
+}
+
+pub async fn training_start(request: TrainingRequest) -> Result<TrainingView, UiError> {
+    invoke("training_start", TrainingStartArgs { request }).await
+}
+
+pub async fn training_stop() -> Result<Option<TrainingView>, UiError> {
+    invoke_no_args("training_stop").await
+}
+
+pub async fn training_status() -> Result<TrainingStatus, UiError> {
+    invoke_no_args("training_status").await
+}
+
+pub async fn training_checkpoints() -> Result<Vec<u32>, UiError> {
+    invoke_no_args("training_checkpoints").await
+}
+
+pub async fn training_history() -> Result<Vec<TrainingRecord>, UiError> {
+    invoke_no_args("training_history").await
+}
+
+pub async fn training_job(id: String) -> Result<JobView, UiError> {
+    invoke("training_job", TrainingJobArgs { id }).await
+}

@@ -18,11 +18,11 @@
 | Desktop app packaging (macOS `.app`) | `src-tauri/tauri.conf.json`, `studio-app/README.md` | approx (ad-hoc, unsigned) |
 | CSV / NPZ / XML inputs | AOT strings, `wonderduck_visuals.py`; `studio-app/src-tauri/src/recording.rs` | approx (CSV recording; NPZ/XML input later) |
 | Speed multiplier, pause, stop | AOT strings, embedded viewer | approx |
-| Local NVIDIA training | `local_training`, `runtime_hardware` | approx (Linux only) |
-| SSH remote training | `ssh_cloud_*`, `wonderduck_remote_job.py` | exact |
-| Task registry (34 Microduck tasks) | `microduck_rl list-envs` | exact (read dynamically) |
-| TensorBoard / W&B | AOT strings | approx (TensorBoard + log link; W&B out) |
-| History, reward curves, checkpoints | `training_*`, `checkpoint_browser` | exact |
+| Local NVIDIA training | `local_training`, `runtime_hardware`; `studio-runtime/src/training.rs`, `ui/src/train.rs` | approx (orchestrates `uv run train`; Linux GPU only) |
+| SSH remote training | `ssh_cloud_*`, `wonderduck_remote_job.py`; `studio-runtime/src/training.rs` | exact (system `ssh`, `BatchMode=yes`) |
+| Task registry (34 Microduck tasks) | `microduck_rl list-envs`; `parse_task_table` | exact (read dynamically) |
+| TensorBoard / W&B | AOT strings; `--agent.logger tensorboard` | approx (TensorBoard run directory; in-app curve parses rsl_rl output; W&B out) |
+| History, reward curves, checkpoints | `training_*`, `checkpoint_browser`; `src-tauri/src/training.rs` | exact (JSON history, parsed curve, `model_<n>.pt` scan) |
 | Model library, import `.pt`/ONNX | `workbench_models`, `model_slots` | exact |
 | ONNX export | `microduck_rl scripts/export.py` | exact |
 | Official model download, W&B export | AOT strings | out |

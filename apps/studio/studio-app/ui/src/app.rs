@@ -15,6 +15,7 @@ use crate::copy::{PanelText, catalog};
 use crate::panel::Panel;
 use crate::simulate::SimulatePanel;
 use crate::theme::Theme;
+use crate::train::TrainPanel;
 
 #[component]
 pub fn App() -> impl IntoView {
@@ -145,6 +146,9 @@ pub fn App() -> impl IntoView {
                                 set_session=set_session
                                 locale=locale
                             />
+                        }.into_any(),
+                        Panel::Train => view! {
+                            <TrainPanel locale=locale />
                         }.into_any(),
                         other => view! {
                             <PanelSheet panel=other locale=locale.get() />

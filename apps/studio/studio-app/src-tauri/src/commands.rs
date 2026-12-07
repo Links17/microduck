@@ -17,6 +17,10 @@ use crate::session::{
     SessionFacts, SkillEdit, SkillSummary, StudioState,
 };
 use crate::simulation::{SimFacts, SimRequest, SimState, SimStatus};
+use crate::training::{
+    JobView, TrainingRecord, TrainingRequest, TrainingState, TrainingStatus, TrainingView,
+};
+use studio_runtime::TrainingTarget;
 
 /// A failure the UI can show as `[code] message`.
 #[derive(Clone, Debug, Serialize)]
@@ -260,6 +264,65 @@ pub async fn stop_recording(
     recorder: State<'_, RecorderState>,
 ) -> Result<Option<RecordingSummary>, CommandError> {
     Ok(recorder.stop().await?)
+}
+
+#[tauri::command]
+pub async fn training_tasks(
+    state: State<'_, TrainingState>,
+    target: TrainingTarget,
+) -> Result<Vec<String>, CommandError> {
+    let state = state.inner().clone();
+    blocking(move || state.tasks(&target)).await
+}
+
+#[tauri::command]
+pub async fn training_start(
+    state: State<'_, TrainingState>,
+    request: TrainingRequest,
+) -> Result<TrainingView, CommandError> {
+    let state = state.inner().clone();
+    blocking(move || state.start(request)).await
+}
+
+#[tauri::command]
+pub async fn training_stop(
+    state: State<'_, TrainingState>,
+) -> Result<Option<TrainingView>, CommandError> {
+    let state = state.inner().clone();
+    blocking(move || state.stop()).await
+}
+
+#[tauri::command]
+pub async fn training_status(
+    state: State<'_, TrainingState>,
+) -> Result<TrainingStatus, CommandError> {
+    let state = state.inner().clone();
+    blocking(move || state.status()).await
+}
+
+#[tauri::command]
+pub async fn training_checkpoints(
+    state: State<'_, TrainingState>,
+) -> Result<Vec<u32>, CommandError> {
+    let state = state.inner().clone();
+    blocking(move || state.checkpoints()).await
+}
+
+#[tauri::command]
+pub async fn training_history(
+    state: State<'_, TrainingState>,
+) -> Result<Vec<TrainingRecord>, CommandError> {
+    let state = state.inner().clone();
+    blocking(move || state.history()).await
+}
+
+#[tauri::command]
+pub async fn training_job(
+    state: State<'_, TrainingState>,
+    id: String,
+) -> Result<JobView, CommandError> {
+    let state = state.inner().clone();
+    blocking(move || state.job(&id)).await
 }
 
 async fn blocking<T: Send + 'static>(

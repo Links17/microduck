@@ -1,11 +1,12 @@
 # The desktop studio
 
 **Status: under construction.** The shell, the Connect path, the runtime
-installer/supervisor and the simulation twin are live; training, models and
-deployment are still placeholders. This page owns the *desktop app's* boundary:
-what it talks to, what it downloads, and what it deliberately does not do. It is
-a workspace tool like `duckctl` — never cross-built into a release, excluded
-from `default-members`, and still covered by `cargo test --workspace`.
+installer/supervisor, the simulation twin and training orchestration are live;
+the model library and deployment are still placeholders. This page owns the
+*desktop app's* boundary: what it talks to, what it downloads, and what it
+deliberately does not do. It is a workspace tool like `duckctl` — never
+cross-built into a release, excluded from `default-members`, and still covered by
+`cargo test --workspace`.
 
 ## What it is
 
@@ -84,7 +85,8 @@ leave an old stream writing into the new panel. Commands fail as
 Three command families sit beside the robot calls. `sim_start` / `sim_stop` /
 `sim_status` own the twin described below; `inspect_model` runs the static ONNX
 gate and returns the accepted contract; `start_recording` /
-`stop_recording` own the CSV writer. Blocking process and file work runs on
+`stop_recording` own the CSV writer. The `training_*` family in
+`src-tauri/src/training.rs` owns the one active run and its persisted history. Blocking process and file work runs on
 `spawn_blocking`, so a slow MuJoCo start cannot stall the WebView's event loop.
 
 Robot control is typed all the way down. `robot_set_skill` and
@@ -177,6 +179,44 @@ schema is fixed at 50 columns — time, policy, loop, movement, safety, gravity,
 odometry, fifteen joints and fifteen targets — and missing facts are blank, not
 shifted. `stop_recording` flushes and reports the row count. NPZ input and
 checkpoint simulation remain on the milestone list.
+
+## Training
+
+The studio orchestrates `microduck_rl`'s own training command; it does not
+implement RL. The task registry is read at run time with `uv run list-envs`, so
+the repository stays the source of truth for which tasks exist; the studio keeps
+the rows whose ids name this robot.
+
+A request becomes one never-restarting supervised process
+(`Supervisor::process`, `max_restarts: 0` — a crashed training run is a result,
+not a sidecar to revive):
+
+```text
+uv run train <task> --env.scene.num-envs N --agent.max-iterations N \
+  --agent.save-interval N --agent.seed S --agent.experiment-name studio \
+  --agent.run-name studio-<job> --agent.logger tensorboard
+```
+
+A resume adds `--agent.resume True --agent.load-run <dir> --agent.load-checkpoint
+<file>`. Over SSH the same line runs through the system `ssh` in the remote
+repository, with `BatchMode=yes` (the app cannot answer a password prompt, so a
+host that needs one must fail) and `ConnectTimeout=15`; every remote token is
+single-quoted. Local runs set the child's working directory to the repository
+root, because mjlab writes `logs/rsl_rl/studio/<timestamp>_<run-name>/` there.
+
+rsl_rl prints a progress block per iteration, so the log the supervisor captures
+is also the progress source: `Learning iteration i/n`, `Mean reward`,
+`Mean episode length` and `ETA` are parsed from the last block, and every block's
+reward becomes a curve point. No TensorBoard reader exists in v1; TensorBoard
+watches the same run directory, and W&B stays out.
+
+A finished run keeps its progress visible until another run replaces it. One run
+at a time. History is one JSON record per job under the platform data directory
+(`~/Library/Application Support/Microduck Studio/training` on macOS), written at
+start and again at stop; a record still marked running when this process does not
+own it is shown as interrupted. Checkpoints are the `model_<iteration>.pt` files
+in the newest run directory; over SSH that scan is an explicit request, not part
+of the one-second poll.
 
 ## Models and deployment
 

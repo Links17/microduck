@@ -28,6 +28,9 @@ pub struct LaunchSpec {
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
     pub port: Option<u16>,
+    /// The working directory the process starts in. A training run writes its
+    /// `logs/` tree under the repository root, so it must not inherit the app's.
+    pub cwd: Option<PathBuf>,
 }
 
 impl LaunchSpec {
@@ -37,11 +40,17 @@ impl LaunchSpec {
             args: Vec::new(),
             env: Vec::new(),
             port: None,
+            cwd: None,
         }
     }
 
     pub fn arg(mut self, arg: impl Into<String>) -> Self {
         self.args.push(arg.into());
+        self
+    }
+
+    pub fn args(mut self, args: impl IntoIterator<Item = String>) -> Self {
+        self.args.extend(args);
         self
     }
 
@@ -54,9 +63,14 @@ impl LaunchSpec {
         self.port = Some(port);
         self
     }
+
+    pub fn cwd(mut self, cwd: impl Into<PathBuf>) -> Self {
+        self.cwd = Some(cwd.into());
+        self
+    }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SupervisorConfig {
     pub log_lines: usize,
     pub max_restarts: u32,
@@ -64,6 +78,8 @@ pub struct SupervisorConfig {
     pub health_timeout: Duration,
     pub stop_grace: Duration,
     pub ready_timeout: Duration,
+    /// Append every captured line to this file as well as the in-memory ring.
+    pub log_file: Option<PathBuf>,
 }
 
 impl Default for SupervisorConfig {
@@ -75,6 +91,7 @@ impl Default for SupervisorConfig {
             health_timeout: Duration::from_millis(500),
             stop_grace: Duration::from_secs(2),
             ready_timeout: Duration::from_secs(10),
+            log_file: None,
         }
     }
 }
@@ -90,6 +107,9 @@ pub enum Status {
 enum HealthCheck {
     Tcp(u16),
     Unix(PathBuf),
+    /// No endpoint: the process is ready as soon as it is spawned. A training
+    /// run has no health port, and waiting for one would never finish.
+    Process,
 }
 
 pub struct Supervisor {
@@ -135,6 +155,19 @@ impl Supervisor {
         ))
     }
 
+    /// A long-running command with no readiness endpoint, such as a training
+    /// run. `{port}` is not meaningful in the arguments.
+    pub fn process(spec: LaunchSpec, config: SupervisorConfig) -> Result<Self> {
+        Ok(Self::build(
+            spec,
+            HealthCheck::Process,
+            SupervisorConfig {
+                log_lines: config.log_lines.max(1),
+                ..config
+            },
+        ))
+    }
+
     fn build(spec: LaunchSpec, health_check: HealthCheck, config: SupervisorConfig) -> Self {
         Self {
             spec,
@@ -153,7 +186,7 @@ impl Supervisor {
     pub fn port(&self) -> Option<u16> {
         match self.health_check {
             HealthCheck::Tcp(port) => Some(port),
-            HealthCheck::Unix(_) => None,
+            HealthCheck::Unix(_) | HealthCheck::Process => None,
         }
     }
 
@@ -208,6 +241,7 @@ impl Supervisor {
                 TcpStream::connect_timeout(&address, self.config.health_timeout).is_ok()
             }
             HealthCheck::Unix(socket) => unix_connect(socket, self.config.health_timeout),
+            HealthCheck::Process => self.child.is_some() && self.status == Status::Running,
         }
     }
 
@@ -312,6 +346,9 @@ impl Supervisor {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if let Some(cwd) = &self.spec.cwd {
+            command.current_dir(cwd);
+        }
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
@@ -321,17 +358,53 @@ impl Supervisor {
         let mut child = command.spawn().map_err(|error| {
             launch_error(format!("starting {}: {error}", self.spec.program.display()))
         })?;
+        let log_sink = match &self.config.log_file {
+            Some(path) => {
+                if let Some(parent) = path
+                    .parent()
+                    .filter(|parent| !parent.as_os_str().is_empty())
+                {
+                    std::fs::create_dir_all(parent).map_err(|error| {
+                        launch_error(format!(
+                            "creating log directory {}: {error}",
+                            parent.display()
+                        ))
+                    })?;
+                }
+                let file = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(path)
+                    .map_err(|error| {
+                        launch_error(format!("opening log file {}: {error}", path.display()))
+                    })?;
+                Some(Arc::new(Mutex::new(file)))
+            }
+            None => None,
+        };
         if let Some(stdout) = child.stdout.take() {
-            spawn_log_reader(stdout, "out", self.logs.clone(), self.config.log_lines);
+            spawn_log_reader(
+                stdout,
+                "out",
+                self.logs.clone(),
+                self.config.log_lines,
+                log_sink.clone(),
+            );
         }
         if let Some(stderr) = child.stderr.take() {
-            spawn_log_reader(stderr, "err", self.logs.clone(), self.config.log_lines);
+            spawn_log_reader(
+                stderr,
+                "err",
+                self.logs.clone(),
+                self.config.log_lines,
+                log_sink,
+            );
         }
         info!(
             program = %self.spec.program.display(),
             port = ?self.port(),
             pid = child.id(),
-            "sidecar started"
+            "supervised process started"
         );
         self.child = Some(child);
         self.status = Status::Running;
@@ -362,6 +435,7 @@ fn spawn_log_reader(
     label: &'static str,
     logs: Arc<Mutex<VecDeque<String>>>,
     capacity: usize,
+    sink: Option<Arc<Mutex<std::fs::File>>>,
 ) {
     std::thread::spawn(move || {
         for line in BufReader::new(stream)
@@ -373,7 +447,13 @@ fn spawn_log_reader(
                 if logs.len() >= capacity {
                     logs.pop_front();
                 }
-                logs.push_back(entry);
+                logs.push_back(entry.clone());
+            }
+            if let Some(sink) = &sink
+                && let Ok(mut file) = sink.lock()
+            {
+                use std::io::Write as _;
+                let _ = writeln!(file, "{entry}");
             }
         }
     });

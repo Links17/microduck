@@ -98,12 +98,13 @@ apps/studio/
 │       ├── store/            SHA256 CAS, partial resume, file lock, GC
 │       ├── install/          plan → disk check → resume → verify, single-flight
 │       ├── supervisor.rs     process group, TCP/Unix health, logs, restart budget
-│       └── sim.rs            body + robotd --sim orchestration, rollback on failure
+│       ├── sim.rs            body + robotd --sim orchestration, rollback on failure
+│       └── training.rs       list-envs registry, uv/ssh command, progress, checkpoints
 ├── studio-app/               L2: Tauri 2 + Leptos (W3)
 │   ├── src-tauri/            commands, app state, window, updater
-│   │   └── src/              session.rs, simulation.rs, recording.rs, commands.rs, lib.rs
+│   │   └── src/              session.rs, simulation.rs, recording.rs, training.rs, commands.rs, lib.rs
 │   ├── ui/                   components, theme tokens, zh/en copy
-│   │   └── src/              app.rs, connect.rs, simulate.rs, api.rs, tauri.rs
+│   │   └── src/              app.rs, connect.rs, simulate.rs, train.rs, api.rs, tauri.rs
 │   ├── index.html            Trunk entry; builds studio-app-ui
 │   └── Trunk.toml            dev server on 1420, output ui/dist
 └── studio-probe/             headless CLI for transport and CI checks

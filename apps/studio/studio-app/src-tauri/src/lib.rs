@@ -10,6 +10,7 @@ mod commands;
 mod recording;
 mod session;
 mod simulation;
+mod training;
 
 pub use recording::{RecorderState, RecordingStarted, RecordingSummary};
 pub use session::{
@@ -17,6 +18,10 @@ pub use session::{
     SessionFacts, SkillEdit, SkillSummary, SlotSummary, StudioState, TransportKind,
 };
 pub use simulation::{SimFacts, SimLogs, SimPhase, SimRequest, SimState, SimStatus};
+pub use training::{
+    JobView, TrainingPhase, TrainingRecord, TrainingRequest, TrainingState, TrainingStatus,
+    TrainingView,
+};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -26,6 +31,7 @@ pub fn run() {
         .manage(StudioState::new())
         .manage(SimState::new())
         .manage(RecorderState::new())
+        .manage(TrainingState::new())
         .invoke_handler(tauri::generate_handler![
             commands::connect,
             commands::disconnect,
@@ -42,6 +48,13 @@ pub fn run() {
             commands::inspect_model,
             commands::start_recording,
             commands::stop_recording,
+            commands::training_tasks,
+            commands::training_start,
+            commands::training_stop,
+            commands::training_status,
+            commands::training_checkpoints,
+            commands::training_history,
+            commands::training_job,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Microduck Studio");

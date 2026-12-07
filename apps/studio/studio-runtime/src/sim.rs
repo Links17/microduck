@@ -56,12 +56,13 @@ impl Simulation {
     /// Reserve the body port, then build the daemon specification around it.
     /// Nothing is launched until [`start`](Self::start).
     pub fn new(spec: SimulationSpec, robot: impl FnOnce(u16, &Path) -> LaunchSpec) -> Result<Self> {
+        let robot_config = spec.config.clone();
         let body = Supervisor::new(spec.body, spec.config)?;
         let body_port = body
             .port()
             .ok_or_else(|| launch_error("the simulated body needs a TCP port"))?;
         let robot_spec = robot(body_port, &spec.socket);
-        let robot = Supervisor::unix(robot_spec, spec.socket.clone(), spec.config)?;
+        let robot = Supervisor::unix(robot_spec, spec.socket.clone(), robot_config)?;
         Ok(Self {
             body,
             robot,
