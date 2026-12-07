@@ -106,24 +106,27 @@ impl FakeSource {
 
     /// Advertise the whole body but only ever deliver `available` bytes.
     pub fn truncated(&mut self, url: impl Into<String>, body: impl Into<Vec<u8>>, available: u64) {
-        self.insert(
-            url,
-            FakeRoute::Truncated {
-                body: body.into(),
-                available,
-            },
-        );
+        self.insert_limited(url, body, available, |body, available| {
+            FakeRoute::Truncated { body, available }
+        });
     }
 
     /// Serve `after` bytes, then fail every later read with `WouldBlock`.
     pub fn stalled(&mut self, url: impl Into<String>, body: impl Into<Vec<u8>>, after: u64) {
-        self.insert(
-            url,
-            FakeRoute::Stalled {
-                body: body.into(),
-                after,
-            },
-        );
+        self.insert_limited(url, body, after, |body, after| FakeRoute::Stalled {
+            body,
+            after,
+        });
+    }
+
+    fn insert_limited(
+        &mut self,
+        url: impl Into<String>,
+        body: impl Into<Vec<u8>>,
+        limit: u64,
+        build: impl FnOnce(Vec<u8>, u64) -> FakeRoute,
+    ) {
+        self.insert(url, build(body.into(), limit));
     }
 
     /// Return an HTTP status failure such as `429` or `500`.

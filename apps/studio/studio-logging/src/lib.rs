@@ -57,13 +57,16 @@ impl LoggingConfig {
         self
     }
 
-    pub fn with_json(mut self, json: bool) -> Self {
-        self.json = json;
-        self
+    pub fn with_json(self, json: bool) -> Self {
+        self.with_flag(json, |config| &mut config.json)
     }
 
-    pub fn with_ansi(mut self, ansi: bool) -> Self {
-        self.ansi = ansi;
+    pub fn with_ansi(self, ansi: bool) -> Self {
+        self.with_flag(ansi, |config| &mut config.ansi)
+    }
+
+    fn with_flag(mut self, value: bool, field: impl FnOnce(&mut Self) -> &mut bool) -> Self {
+        *field(&mut self) = value;
         self
     }
 }

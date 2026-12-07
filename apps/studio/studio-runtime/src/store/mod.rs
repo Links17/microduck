@@ -210,6 +210,11 @@ impl Upload {
 
     /// Verify the size and digest, then atomically publish the object.
     pub fn finish(mut self) -> Result<Stored> {
+        self.seal()?;
+        self.publish()
+    }
+
+    fn seal(&mut self) -> Result<()> {
         let Some(mut file) = self.file.take() else {
             return Err(disk_error("component upload already finished"));
         };
@@ -235,44 +240,36 @@ impl Upload {
                 self.expected_sha256
             )));
         }
+        Ok(())
+    }
 
+    fn publish(mut self) -> Result<Stored> {
         match std::fs::hard_link(&self.temp_path, &self.destination) {
-            Ok(()) => {
-                self.committed = true;
-                if let Err(error) = std::fs::remove_file(&self.temp_path) {
-                    self.committed = false;
-                    tracing::warn!(
-                        path = %self.temp_path.display(),
-                        error = %error,
-                        "could not remove a published temporary file"
-                    );
-                }
-                debug!(digest = %self.expected_sha256, "component stored");
-                Ok(Stored {
-                    path: self.destination.clone(),
-                    created: true,
-                })
-            }
+            Ok(()) => Ok(self.published(true, "component stored")),
             Err(error) if error.kind() == ErrorKind::AlreadyExists => {
-                self.committed = true;
-                if let Err(error) = std::fs::remove_file(&self.temp_path) {
-                    self.committed = false;
-                    tracing::warn!(
-                        path = %self.temp_path.display(),
-                        error = %error,
-                        "could not remove a duplicate temporary file"
-                    );
-                }
-                debug!(digest = %self.expected_sha256, "component already present in the store");
-                Ok(Stored {
-                    path: self.destination.clone(),
-                    created: false,
-                })
+                Ok(self.published(false, "component already present in the store"))
             }
             Err(error) => Err(disk_error(format!(
                 "installing {}: {error}",
                 self.destination.display()
             ))),
+        }
+    }
+
+    fn published(&mut self, created: bool, message: &str) -> Stored {
+        self.committed = true;
+        if let Err(error) = std::fs::remove_file(&self.temp_path) {
+            self.committed = false;
+            tracing::warn!(
+                path = %self.temp_path.display(),
+                error = %error,
+                "could not remove a published temporary file"
+            );
+        }
+        debug!(digest = %self.expected_sha256, "{}", message);
+        Stored {
+            path: self.destination.clone(),
+            created,
         }
     }
 }

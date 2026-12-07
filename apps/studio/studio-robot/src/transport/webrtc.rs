@@ -199,55 +199,69 @@ struct Opened {
     reader: JoinHandle<()>,
 }
 
+/// The signalling exchange that happens before a peer connection exists.
+struct Signalling {
+    state: Handshake,
+    session_id: String,
+    offer: String,
+    pending_ice: Vec<IceCandidate>,
+}
+
 async fn handshake(url: &str, writer: SharedSink, mut source: WsSource) -> Result<Opened> {
+    let Signalling {
+        state,
+        session_id,
+        offer,
+        pending_ice,
+    } = run_signalling(url, &writer, &mut source).await?;
+    let (peer_connection, control, incoming) =
+        build_peer_connection(&writer, &session_id, offer, pending_ice, &mut source).await?;
+    let reader = spawn_signalling_reader(source, Arc::clone(&peer_connection), url.to_owned());
+    Ok(Opened {
+        info: state.info(),
+        session_id,
+        control,
+        incoming,
+        peer_connection,
+        reader,
+    })
+}
+
+async fn run_signalling(
+    url: &str,
+    writer: &SharedSink,
+    source: &mut WsSource,
+) -> Result<Signalling> {
     let mut state = Handshake::default();
     let mut pending_ice = Vec::new();
     let deadline = Instant::now() + HANDSHAKE_TIMEOUT;
 
     let (session_id, offer) = loop {
-        let message = match timeout_at(deadline, read_next_text(&mut source)).await {
-            Err(_) => {
-                return Err(Error::with_code(
-                    ErrorCode::TransportIo,
-                    format!("{url}: signalling handshake timed out after {HANDSHAKE_TIMEOUT:?}"),
-                ));
-            }
-            Ok(result) => result?,
-        };
-        let Some(raw) = message else {
-            return Err(Error::with_code(
-                ErrorCode::TransportClosed,
-                format!("{url}: signalling closed during the handshake"),
-            ));
-        };
-
-        match state.on_message(parse_signalling(&raw)?)? {
-            Step::None => {}
-            Step::SendList => {
-                send_json(&writer, json!({ "type": "list" })).await?;
-            }
-            Step::StartSession { peer_id } => {
-                info!(producer = %peer_id, "asking the robot's producer for a session");
-                send_json(
-                    &writer,
-                    json!({ "type": "startSession", "peerId": peer_id }),
-                )
-                .await?;
-            }
-            Step::RemoteIce { candidate } => pending_ice.push(candidate),
-            Step::Ended { reason } => {
-                return Err(Error::with_code(
-                    ErrorCode::TransportClosed,
-                    format!(
-                        "{url}: signalling ended the session before it started: {}",
-                        reason.as_deref().unwrap_or("no reason given")
-                    ),
-                ));
-            }
-            Step::Negotiate { session_id, offer } => break (session_id, offer),
+        let raw = read_handshake_message(source, url, deadline).await?;
+        let step = state.on_message(parse_signalling(&raw)?)?;
+        if let Some(negotiation) = apply_step(step, writer, &mut pending_ice, url).await? {
+            break negotiation;
         }
     };
+    Ok(Signalling {
+        state,
+        session_id,
+        offer,
+        pending_ice,
+    })
+}
 
+async fn build_peer_connection(
+    writer: &SharedSink,
+    session_id: &str,
+    offer: String,
+    pending_ice: Vec<IceCandidate>,
+    source: &mut WsSource,
+) -> Result<(
+    Arc<RTCPeerConnection>,
+    Arc<RTCDataChannel>,
+    mpsc::UnboundedReceiver<Option<String>>,
+)> {
     let mut media_engine = MediaEngine::default();
     // `webrtcsink` offers a video m-line bundled with the application m-line.
     // Registering codecs lets the answer accept both; no track is attached, so
@@ -266,45 +280,76 @@ async fn handshake(url: &str, writer: SharedSink, mut source: WsSource) -> Resul
     let (control_tx, mut control_rx) = mpsc::unbounded_channel::<Arc<RTCDataChannel>>();
     let (incoming_tx, incoming) = mpsc::unbounded_channel::<Option<String>>();
     install_data_channel_handler(&peer_connection, control_tx, incoming_tx);
-    install_ice_handler(&peer_connection, Arc::clone(&writer), session_id.clone());
+    install_ice_handler(&peer_connection, Arc::clone(writer), session_id.to_owned());
 
-    let result = negotiate(
+    let control = negotiate(
         &peer_connection,
-        &writer,
-        &session_id,
+        writer,
+        session_id,
         offer,
         pending_ice,
-        &mut source,
+        source,
         &mut control_rx,
     )
     .await;
-
-    let control = match result {
-        Ok(control) => control,
+    match control {
+        Ok(control) => Ok((peer_connection, control, incoming)),
         Err(error) => {
             let _ = peer_connection.close().await;
-            return Err(error);
+            Err(error)
         }
-    };
+    }
+}
 
-    let reader = spawn_signalling_reader(source, Arc::clone(&peer_connection), url.to_owned());
-    let info = SessionInfo {
-        peer_id: state.consumer_peer_id,
-        api_version: state
-            .producer
-            .as_ref()
-            .and_then(|producer| producer.api_version),
-        rotate: state.producer.as_ref().and_then(|producer| producer.rotate),
-    };
+async fn read_handshake_message(
+    source: &mut WsSource,
+    url: &str,
+    deadline: Instant,
+) -> Result<String> {
+    match timeout_at(deadline, read_next_text(source)).await {
+        Err(_) => Err(Error::with_code(
+            ErrorCode::TransportIo,
+            format!("{url}: signalling handshake timed out after {HANDSHAKE_TIMEOUT:?}"),
+        )),
+        Ok(Ok(Some(raw))) => Ok(raw),
+        Ok(Ok(None)) => Err(Error::with_code(
+            ErrorCode::TransportClosed,
+            format!("{url}: signalling closed during the handshake"),
+        )),
+        Ok(Err(error)) => Err(error),
+    }
+}
 
-    Ok(Opened {
-        info,
-        session_id,
-        control,
-        incoming,
-        peer_connection,
-        reader,
-    })
+async fn apply_step(
+    step: Step,
+    writer: &SharedSink,
+    pending_ice: &mut Vec<IceCandidate>,
+    url: &str,
+) -> Result<Option<(String, String)>> {
+    match step {
+        Step::None => Ok(None),
+        Step::SendList => {
+            send_json(writer, json!({ "type": "list" })).await?;
+            Ok(None)
+        }
+        Step::StartSession { peer_id } => {
+            info!(producer = %peer_id, "asking the robot's producer for a session");
+            send_json(writer, json!({ "type": "startSession", "peerId": peer_id })).await?;
+            Ok(None)
+        }
+        Step::RemoteIce { candidate } => {
+            pending_ice.push(candidate);
+            Ok(None)
+        }
+        Step::Ended { reason } => Err(Error::with_code(
+            ErrorCode::TransportClosed,
+            format!(
+                "{url}: signalling ended the session before it started: {}",
+                reason.as_deref().unwrap_or("no reason given")
+            ),
+        )),
+        Step::Negotiate { session_id, offer } => Ok(Some((session_id, offer))),
+    }
 }
 
 /// Set the robot's offer, answer it, and wait for the `control` channel to open.
@@ -493,45 +538,61 @@ fn spawn_signalling_reader(
     url: String,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
-        loop {
-            match read_next_text(&mut source).await {
-                Ok(Some(raw)) => match parse_signalling(&raw) {
-                    Ok(message) => match session_event(message) {
-                        SessionEvent::RemoteIce(candidate) => {
-                            add_remote_ice(&peer_connection, candidate).await;
-                        }
-                        SessionEvent::Ended(reason) => {
-                            info!(
-                                reason = reason.as_deref().unwrap_or("no reason given"),
-                                "the robot ended the WebRTC session"
-                            );
-                            break;
-                        }
-                        SessionEvent::Refused(details) => {
-                            warn!(
-                                details = %details,
-                                "the signalling server refused the session; closing it"
-                            );
-                            break;
-                        }
-                        SessionEvent::Ignore => {}
-                    },
-                    Err(error) => {
-                        warn!(error = %error.coded(), "ignoring a malformed signalling message");
-                    }
-                },
-                Ok(None) => {
-                    debug!(url = %url, "signalling socket closed");
-                    break;
-                }
-                Err(error) => {
-                    warn!(error = %error.coded(), "signalling read failed");
-                    break;
-                }
-            }
-        }
+        while read_signalling_message(&mut source, peer_connection.as_ref(), &url).await {}
         let _ = peer_connection.close().await;
     })
+}
+
+async fn read_signalling_message(
+    source: &mut WsSource,
+    peer_connection: &RTCPeerConnection,
+    url: &str,
+) -> bool {
+    match read_next_text(source).await {
+        Ok(Some(raw)) => handle_signalling_text(raw, peer_connection).await,
+        Ok(None) => {
+            debug!(url = %url, "signalling socket closed");
+            false
+        }
+        Err(error) => {
+            warn!(error = %error.coded(), "signalling read failed");
+            false
+        }
+    }
+}
+
+async fn handle_signalling_text(raw: String, peer_connection: &RTCPeerConnection) -> bool {
+    match parse_signalling(&raw) {
+        Ok(message) => handle_session_event(session_event(message), peer_connection).await,
+        Err(error) => {
+            warn!(error = %error.coded(), "ignoring a malformed signalling message");
+            true
+        }
+    }
+}
+
+async fn handle_session_event(event: SessionEvent, peer_connection: &RTCPeerConnection) -> bool {
+    match event {
+        SessionEvent::RemoteIce(candidate) => {
+            add_remote_ice(peer_connection, candidate).await;
+            true
+        }
+        SessionEvent::Ended(reason) => {
+            info!(
+                reason = reason.as_deref().unwrap_or("no reason given"),
+                "the robot ended the WebRTC session"
+            );
+            false
+        }
+        SessionEvent::Refused(details) => {
+            warn!(
+                details = %details,
+                "the signalling server refused the session; closing it"
+            );
+            false
+        }
+        SessionEvent::Ignore => true,
+    }
 }
 
 async fn add_remote_ice(peer_connection: &RTCPeerConnection, candidate: IceCandidate) {
@@ -646,30 +707,37 @@ fn parse_signalling(raw: &str) -> Result<SignallingMessage> {
         .get("type")
         .and_then(Value::as_str)
         .ok_or_else(|| malformed("a signalling message has no string `type`"))?;
+    parse_message(kind, &value)
+}
 
+fn parse_message(kind: &str, value: &Value) -> Result<SignallingMessage> {
     Ok(match kind {
         "welcome" => SignallingMessage::Welcome {
-            peer_id: string_field(&value, "peerId"),
+            peer_id: string_field(value, "peerId"),
         },
         "list" => SignallingMessage::List {
-            producers: parse_producers(&value),
+            producers: parse_producers(value),
         },
-        "sessionStarted" => SignallingMessage::SessionStarted {
-            peer_id: string_field(&value, "peerId"),
-            session_id: string_field(&value, "sessionId")
-                .ok_or_else(|| malformed("`sessionStarted` has no string `sessionId`"))?,
-        },
-        "peer" => parse_peer(&value)?,
+        "sessionStarted" => return parse_session_started(value),
+        "peer" => return parse_peer(value),
         "endSession" => SignallingMessage::EndSession {
-            reason: string_field(&value, "reason"),
+            reason: string_field(value, "reason"),
         },
         "error" => SignallingMessage::Error {
-            details: string_field(&value, "details")
+            details: string_field(value, "details")
                 .unwrap_or_else(|| "the signalling server reported an error".to_owned()),
         },
         other => SignallingMessage::Unknown {
             kind: other.to_owned(),
         },
+    })
+}
+
+fn parse_session_started(value: &Value) -> Result<SignallingMessage> {
+    Ok(SignallingMessage::SessionStarted {
+        peer_id: string_field(value, "peerId"),
+        session_id: string_field(value, "sessionId")
+            .ok_or_else(|| malformed("`sessionStarted` has no string `sessionId`"))?,
     })
 }
 
@@ -813,45 +881,12 @@ struct Handshake {
 impl Handshake {
     fn on_message(&mut self, message: SignallingMessage) -> Result<Step> {
         match message {
-            SignallingMessage::Welcome { peer_id } => {
-                if self.phase != Phase::Welcome {
-                    debug!("ignoring a second welcome");
-                    return Ok(Step::None);
-                }
-                self.consumer_peer_id = peer_id;
-                self.phase = Phase::Listing;
-                Ok(Step::SendList)
-            }
-            SignallingMessage::List { producers } => {
-                if self.phase != Phase::Listing {
-                    debug!(
-                        count = producers.len(),
-                        "ignoring a list outside the handshake"
-                    );
-                    return Ok(Step::None);
-                }
-                let Some(producer) = producers.into_iter().next() else {
-                    return Err(Error::with_code(
-                        ErrorCode::TransportIo,
-                        "the robot lists no producer; its pipeline has not reached PLAYING",
-                    ));
-                };
-                let peer_id = producer.id.clone();
-                self.producer = Some(producer);
-                self.phase = Phase::Negotiating;
-                Ok(Step::StartSession { peer_id })
-            }
+            SignallingMessage::Welcome { peer_id } => Ok(self.on_welcome(peer_id)),
+            SignallingMessage::List { producers } => self.on_list(producers),
             SignallingMessage::SessionStarted {
                 peer_id,
                 session_id,
-            } => {
-                debug!(
-                    peer_id = peer_id.as_deref().unwrap_or("unknown"),
-                    "the robot started a session"
-                );
-                self.session_id = Some(session_id);
-                self.advance()
-            }
+            } => self.on_session_started(peer_id, session_id),
             SignallingMessage::Offer { sdp } => {
                 self.offer = Some(sdp);
                 self.advance()
@@ -863,6 +898,56 @@ impl Handshake {
                 debug!(kind, "ignoring an unknown signalling message");
                 Ok(Step::None)
             }
+        }
+    }
+
+    fn on_welcome(&mut self, peer_id: Option<String>) -> Step {
+        if self.phase != Phase::Welcome {
+            debug!("ignoring a second welcome");
+            return Step::None;
+        }
+        self.consumer_peer_id = peer_id;
+        self.phase = Phase::Listing;
+        Step::SendList
+    }
+
+    fn on_list(&mut self, producers: Vec<Producer>) -> Result<Step> {
+        if self.phase != Phase::Listing {
+            debug!(
+                count = producers.len(),
+                "ignoring a list outside the handshake"
+            );
+            return Ok(Step::None);
+        }
+        let Some(producer) = producers.into_iter().next() else {
+            return Err(Error::with_code(
+                ErrorCode::TransportIo,
+                "the robot lists no producer; its pipeline has not reached PLAYING",
+            ));
+        };
+        let peer_id = producer.id.clone();
+        self.producer = Some(producer);
+        self.phase = Phase::Negotiating;
+        Ok(Step::StartSession { peer_id })
+    }
+
+    fn on_session_started(&mut self, peer_id: Option<String>, session_id: String) -> Result<Step> {
+        debug!(
+            peer_id = peer_id.as_deref().unwrap_or("unknown"),
+            "the robot started a session"
+        );
+        self.session_id = Some(session_id);
+        self.advance()
+    }
+
+    fn info(&self) -> SessionInfo {
+        SessionInfo {
+            peer_id: self.consumer_peer_id.clone(),
+            api_version: self
+                .producer
+                .as_ref()
+                .and_then(|producer| producer.api_version),
+            rotate: self.producer.as_ref().and_then(|producer| producer.rotate),
         }
     }
 

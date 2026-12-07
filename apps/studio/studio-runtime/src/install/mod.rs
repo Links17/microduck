@@ -20,7 +20,7 @@ use tracing::{debug, error, info, warn};
 
 use crate::manifest::{Component, Manifest};
 use crate::source::Source;
-use crate::store::Store;
+use crate::store::{Store, Stored};
 
 const CHUNK: usize = 64 * 1024;
 
@@ -113,6 +113,15 @@ impl<'a, S: Source> Installer<'a, S> {
             return self.store.path(&component.sha256);
         }
 
+        self.check_advertised_size(component)?;
+        let stored = self.fetch(component, buffer)?;
+        if stored.created {
+            created.push(stored.path.clone());
+        }
+        Ok(stored.path)
+    }
+
+    fn check_advertised_size(&mut self, component: &Component) -> Result<()> {
         if let Some(advertised) = self.source.content_length(&component.url)?
             && advertised != component.size
         {
@@ -124,7 +133,10 @@ impl<'a, S: Source> Installer<'a, S> {
                 ),
             ));
         }
+        Ok(())
+    }
 
+    fn fetch(&mut self, component: &Component, buffer: &mut [u8]) -> Result<Stored> {
         debug!(
             component = %component.id,
             bytes = component.size,
@@ -155,12 +167,7 @@ impl<'a, S: Source> Installer<'a, S> {
             upload.write(&buffer[..read])?;
             offset += read as u64;
         }
-
-        let stored = upload.finish()?;
-        if stored.created {
-            created.push(stored.path.clone());
-        }
-        Ok(stored.path)
+        upload.finish()
     }
 }
 
