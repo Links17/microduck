@@ -1,9 +1,11 @@
 # The desktop studio
 
-**Status: planned. Nothing here is shipped.** This page owns the *desktop app's*
-boundary: what it talks to, what it downloads, and what it deliberately does not
-do. It is a workspace tool like `duckctl` — never cross-built into a release,
-excluded from `default-members`, and still covered by `cargo test --workspace`.
+**Status: under construction.** The shell and the Connect path are live; the
+runtime, simulation, training, model and deployment panels are still
+placeholders. This page owns the *desktop app's* boundary: what it talks to,
+what it downloads, and what it deliberately does not do. It is a workspace tool
+like `duckctl` — never cross-built into a release, excluded from
+`default-members`, and still covered by `cargo test --workspace`.
 
 ## What it is
 
@@ -63,6 +65,30 @@ and never retries a mutating call.
 Rust WebRTC ↔ GStreamer `webrtcsink` interoperability is the first thing to
 prove. If the `webrtc` crate cannot complete DTLS, the client moves to
 `gstreamer-rs`, which is the robot's own stack.
+
+## The command boundary
+
+The UI never opens a transport or builds a JSON envelope. One `StudioState` in
+`studio-app/src-tauri/src/session.rs` owns the current `RobotClient` and its
+generation; the Tauri commands in `commands.rs` are thin wrappers over its typed
+methods. `connect` accepts a tagged `{kind: "lan"|"unix"}` request, replaces any
+current session, and starts two forwarding tasks:
+
+- `robot.state` is emitted as `robot-state`; the UI keeps the latest sample.
+- every other notification is emitted as `robot-notification`.
+
+The forwarder stops when the session generation changes, so a reconnect cannot
+leave an old stream writing into the new panel. Commands fail as
+`{code, message}`, with `code` from the shared numeric table.
+
+The wasm side is split the same way. `ui/src/tauri.rs` is the only module that
+touches `window.__TAURI__` (`app.withGlobalTauri`); `ui/src/api.rs` mirrors the
+command payloads in camelCase and wraps each command. A plain browser has no
+`__TAURI__` object, so every call fails as a normal UI error instead of a panic.
+
+`Trunk.toml` and `index.html` in `studio-app/` build the `studio-app-ui` binary
+into `ui/dist`; Tauri's `devUrl` is `http://localhost:1420` and
+`frontendDist` is `../ui/dist`.
 
 ## Runtime components
 

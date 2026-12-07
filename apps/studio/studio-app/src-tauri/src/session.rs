@@ -1,0 +1,565 @@
+//! The shell's one robot session.
+//!
+//! The UI never holds a transport or a JSON envelope: it asks this type for a
+//! typed operation, and this type asks `studio-robot`. The Tauri command layer
+//! is a thin wrapper; the tests drive these methods directly against a fake
+//! transport.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use duck_ipc_proto::PolicyFetchParams;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use studio_core::{Error, ErrorCode, Result};
+use studio_robot::transport::{ControlTransport, UnixTransport, WebRtcTransport};
+use studio_robot::{Notification, RobotClient};
+use tokio::sync::{Mutex, broadcast, watch};
+use tracing::{debug, info};
+
+/// Where the shell should connect.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ConnectRequest {
+    /// The robot's LAN address. `port` is the signalling port; absent means 8443.
+    Lan {
+        host: String,
+        #[serde(default)]
+        port: Option<u16>,
+    },
+    /// A local `robotd`/`duck-body` socket, for development.
+    Unix { socket: String },
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum TransportKind {
+    #[default]
+    Lan,
+    Unix,
+}
+
+/// What the UI shows once a transport is open. `generation` lets the event
+/// forwarder stop when a newer session replaces this one.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionFacts {
+    pub generation: u64,
+    pub kind: TransportKind,
+    pub endpoint: String,
+    pub peer_id: Option<String>,
+    pub api_version: Option<u32>,
+    pub rotate: Option<u16>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SlotSummary {
+    pub slot: String,
+    pub path: Option<String>,
+    pub origin: Option<String>,
+    pub overridden: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PolicySummary {
+    pub mode: String,
+    pub enabled: bool,
+    pub slots: Vec<SlotSummary>,
+    pub skills: Vec<String>,
+    pub change_error: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillSummary {
+    pub name: String,
+    pub duration: Option<f64>,
+    pub overridden: bool,
+    pub built_in: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum IntentRequest {
+    Stop,
+    Relax,
+    Init,
+    Run { skill: String },
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct IntentOutcome {
+    pub accepted: bool,
+    pub reason: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FetchRequest {
+    pub repo: String,
+    #[serde(default)]
+    pub revision: Option<String>,
+    #[serde(default)]
+    pub file: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FetchSummary {
+    pub path: String,
+    pub repo: String,
+    pub revision: String,
+    pub commit: Option<String>,
+    pub file: String,
+    pub origin: String,
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub kind: Option<String>,
+    pub duration_s: Option<f64>,
+    pub schema_version: Option<u32>,
+}
+
+struct SharedSession {
+    client: Arc<RobotClient>,
+    facts: SessionFacts,
+}
+
+/// The workbench's robot state. Cloneable so the Tauri commands and the event
+/// forwarders share one session table.
+#[derive(Clone)]
+pub struct StudioState {
+    session: Arc<Mutex<Option<SharedSession>>>,
+    /// Serializes connect/disconnect so two clicks cannot leave an orphaned
+    /// transport racing a newer one.
+    transition: Arc<Mutex<()>>,
+    generation: Arc<AtomicU64>,
+}
+
+impl Default for StudioState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl StudioState {
+    pub fn new() -> Self {
+        Self {
+            session: Arc::new(Mutex::new(None)),
+            transition: Arc::new(Mutex::new(())),
+            generation: Arc::new(AtomicU64::new(0)),
+        }
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation.load(Ordering::SeqCst)
+    }
+
+    pub async fn current(&self) -> Option<SessionFacts> {
+        self.session
+            .lock()
+            .await
+            .as_ref()
+            .map(|session| session.facts.clone())
+    }
+
+    /// Open the transport the request names and replace any current session.
+    pub async fn connect(&self, request: ConnectRequest) -> Result<SessionFacts> {
+        let (transport, kind, endpoint) = transport_for(request)?;
+        self.connect_transport(transport, kind, endpoint).await
+    }
+
+    pub async fn connect_transport(
+        &self,
+        transport: Box<dyn ControlTransport>,
+        kind: TransportKind,
+        endpoint: impl Into<String>,
+    ) -> Result<SessionFacts> {
+        let _transition = self.transition.lock().await;
+        let (client, session) = RobotClient::start(transport).await?;
+        let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let facts = SessionFacts {
+            generation,
+            kind,
+            endpoint: endpoint.into(),
+            peer_id: session.peer_id,
+            api_version: session.api_version,
+            rotate: session.rotate,
+        };
+        let previous = self.session.lock().await.replace(SharedSession {
+            client: Arc::new(client),
+            facts: facts.clone(),
+        });
+        if let Some(previous) = previous {
+            previous.client.rpc().close().await;
+        }
+        info!(
+            generation,
+            kind = ?facts.kind,
+            endpoint = %facts.endpoint,
+            "studio session connected"
+        );
+        Ok(facts)
+    }
+
+    pub async fn disconnect(&self) -> Option<SessionFacts> {
+        let _transition = self.transition.lock().await;
+        let previous = self.session.lock().await.take();
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        match previous {
+            Some(previous) => {
+                previous.client.rpc().close().await;
+                debug!(
+                    generation = previous.facts.generation,
+                    "studio session closed"
+                );
+                Some(previous.facts)
+            }
+            None => None,
+        }
+    }
+
+    /// The live channels for the current session: its generation, the latest
+    /// `robot.state`, and every other notification.
+    pub async fn channels(
+        &self,
+    ) -> Option<(
+        u64,
+        watch::Receiver<Option<Value>>,
+        broadcast::Receiver<Notification>,
+    )> {
+        let session = self.session.lock().await;
+        let session = session.as_ref()?;
+        Some((
+            session.facts.generation,
+            session.client.rpc().state(),
+            session.client.rpc().subscribe(),
+        ))
+    }
+
+    pub async fn client(&self) -> Result<Arc<RobotClient>> {
+        self.session
+            .lock()
+            .await
+            .as_ref()
+            .map(|session| Arc::clone(&session.client))
+            .ok_or_else(|| Error::with_code(ErrorCode::WorkspaceNoSession, "connect a robot first"))
+    }
+
+    pub async fn policies(&self) -> Result<PolicySummary> {
+        let client = self.client().await?;
+        let result = client.policies().await?;
+        Ok(PolicySummary {
+            mode: result.mode,
+            enabled: result.enabled,
+            slots: result
+                .slots
+                .into_iter()
+                .map(|slot| SlotSummary {
+                    slot: slot.slot,
+                    path: slot.path,
+                    origin: slot.origin,
+                    overridden: slot.overridden,
+                    error: slot.error,
+                })
+                .collect(),
+            skills: result.skills,
+            change_error: result.change_error,
+        })
+    }
+
+    pub async fn skills(&self) -> Result<Vec<SkillSummary>> {
+        let client = self.client().await?;
+        let result = client.skills().await?;
+        let mut skills: Vec<SkillSummary> = result
+            .skills
+            .into_iter()
+            .map(|skill| SkillSummary {
+                name: skill.name,
+                duration: skill.duration,
+                overridden: skill.overridden,
+                built_in: false,
+            })
+            .collect();
+        skills.extend(result.built_in.into_iter().map(|name| SkillSummary {
+            name,
+            duration: None,
+            overridden: false,
+            built_in: true,
+        }));
+        Ok(skills)
+    }
+
+    pub async fn intent(&self, request: IntentRequest) -> Result<IntentOutcome> {
+        let client = self.client().await?;
+        let result = match request {
+            IntentRequest::Stop => client.stop().await?,
+            IntentRequest::Relax => client.relax().await?,
+            IntentRequest::Init => client.init().await?,
+            IntentRequest::Run { skill } => {
+                let skill = skill.trim();
+                if skill.is_empty() {
+                    return Err(Error::with_code(
+                        ErrorCode::WorkspaceRequest,
+                        "a skill name is required",
+                    ));
+                }
+                client.run_skill(skill).await?
+            }
+        };
+        Ok(IntentOutcome {
+            accepted: result.accepted,
+            reason: result.reason,
+        })
+    }
+
+    pub async fn fetch_policy(&self, request: FetchRequest) -> Result<FetchSummary> {
+        let repo = request.repo.trim();
+        if repo.is_empty() {
+            return Err(Error::with_code(
+                ErrorCode::WorkspaceRequest,
+                "a policy repository is required",
+            ));
+        }
+        let client = self.client().await?;
+        let result = client
+            .fetch_policy(PolicyFetchParams {
+                repo: repo.to_owned(),
+                revision: request.revision,
+                file: request.file,
+            })
+            .await?;
+        Ok(FetchSummary {
+            path: result.path,
+            repo: result.repo,
+            revision: result.revision,
+            commit: result.commit,
+            file: result.file,
+            origin: result.origin,
+            name: result.name,
+            description: result.description,
+            kind: result.kind,
+            duration_s: result.duration_s,
+            schema_version: result.schema_version,
+        })
+    }
+}
+
+fn transport_for(
+    request: ConnectRequest,
+) -> Result<(Box<dyn ControlTransport>, TransportKind, String)> {
+    match request {
+        ConnectRequest::Lan { host, port } => {
+            let host = host.trim();
+            if host.is_empty() {
+                return Err(Error::with_code(
+                    ErrorCode::WorkspaceRequest,
+                    "a robot address is required",
+                ));
+            }
+            let endpoint = lan_url(host, port);
+            Ok((
+                Box::new(WebRtcTransport::new(endpoint.clone())),
+                TransportKind::Lan,
+                endpoint,
+            ))
+        }
+        ConnectRequest::Unix { socket } => {
+            let socket = socket.trim();
+            if socket.is_empty() {
+                return Err(Error::with_code(
+                    ErrorCode::WorkspaceRequest,
+                    "a socket path is required",
+                ));
+            }
+            Ok((
+                Box::new(UnixTransport::new(socket)),
+                TransportKind::Unix,
+                socket.to_owned(),
+            ))
+        }
+    }
+}
+
+/// A full `ws://` address is used unchanged; otherwise the signalling port is
+/// filled in, and `WebRtcTransport` supplies 8443 when neither names one.
+fn lan_url(host: &str, port: Option<u16>) -> String {
+    if host.contains("://") {
+        return host.to_owned();
+    }
+    match port {
+        Some(port) if port != 0 => format!("ws://{host}:{port}"),
+        _ => host.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use studio_robot::transport::FakeTransport;
+    use tokio::time::{Duration, timeout};
+
+    fn answer_policies(handle: studio_robot::transport::FakeHandle) {
+        tokio::spawn(async move {
+            let lines = handle.wait_sent(1).await;
+            let id = serde_json::from_str::<Value>(&lines[0]).unwrap()["id"]
+                .as_u64()
+                .unwrap();
+            let reply = json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": {
+                    "mode": "walk",
+                    "enabled": true,
+                    "slots": [{"slot": "walk", "path": "walk.onnx", "origin": "official", "overridden": false}],
+                    "skills": ["bow"]
+                }
+            });
+            handle.push(reply.to_string());
+        });
+    }
+
+    #[tokio::test]
+    async fn a_session_serves_typed_calls_and_clears_on_disconnect() {
+        let state = StudioState::new();
+        let (transport, handle) = FakeTransport::pair();
+        let facts = state
+            .connect_transport(Box::new(transport), TransportKind::Unix, "fake")
+            .await
+            .unwrap();
+        assert_eq!(facts.kind, TransportKind::Unix);
+        assert_eq!(facts.generation, 1);
+        assert_eq!(state.current().await, Some(facts.clone()));
+
+        answer_policies(handle);
+        let policies = state.policies().await.unwrap();
+        assert_eq!(policies.mode, "walk");
+        assert_eq!(policies.slots.len(), 1);
+        assert_eq!(policies.slots[0].path.as_deref(), Some("walk.onnx"));
+
+        let closed = state.disconnect().await.unwrap();
+        assert_eq!(closed.generation, facts.generation);
+        assert!(state.current().await.is_none());
+        let error = state.policies().await.unwrap_err();
+        assert_eq!(error.code(), ErrorCode::WorkspaceNoSession);
+    }
+
+    #[tokio::test]
+    async fn live_state_and_notifications_reach_the_channels() {
+        let state = StudioState::new();
+        let (transport, handle) = FakeTransport::pair();
+        state
+            .connect_transport(Box::new(transport), TransportKind::Unix, "fake")
+            .await
+            .unwrap();
+        let (generation, mut states, mut events) = state.channels().await.unwrap();
+        assert_eq!(generation, 1);
+
+        handle.push(
+            json!({
+                "jsonrpc": "2.0",
+                "method": "robot.state",
+                "params": {"policy": "walk"}
+            })
+            .to_string(),
+        );
+        timeout(Duration::from_secs(1), states.changed())
+            .await
+            .expect("a state frame")
+            .unwrap();
+        assert_eq!(states.borrow().as_ref().unwrap()["policy"], json!("walk"));
+
+        let notification = timeout(Duration::from_secs(1), events.recv())
+            .await
+            .expect("a notification")
+            .unwrap();
+        assert_eq!(notification.method, "robot.state");
+    }
+
+    #[tokio::test]
+    async fn a_new_session_replaces_the_old_one() {
+        let state = StudioState::new();
+        let (first, _) = FakeTransport::pair();
+        let (second, _) = FakeTransport::pair();
+        let first = state
+            .connect_transport(Box::new(first), TransportKind::Unix, "first")
+            .await
+            .unwrap();
+        let second = state
+            .connect_transport(Box::new(second), TransportKind::Unix, "second")
+            .await
+            .unwrap();
+        assert!(second.generation > first.generation);
+        assert_eq!(state.current().await.unwrap().endpoint, "second");
+    }
+
+    #[tokio::test]
+    async fn a_blank_request_is_refused_before_any_transport_opens() {
+        let state = StudioState::new();
+        let lan = state
+            .connect(ConnectRequest::Lan {
+                host: "  ".to_owned(),
+                port: None,
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(lan.code(), ErrorCode::WorkspaceRequest);
+        let unix = state
+            .connect(ConnectRequest::Unix {
+                socket: "".to_owned(),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(unix.code(), ErrorCode::WorkspaceRequest);
+    }
+
+    #[tokio::test]
+    async fn an_empty_skill_name_is_refused() {
+        let state = StudioState::new();
+        let (transport, _) = FakeTransport::pair();
+        state
+            .connect_transport(Box::new(transport), TransportKind::Unix, "fake")
+            .await
+            .unwrap();
+        let error = state
+            .intent(IntentRequest::Run {
+                skill: " ".to_owned(),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), ErrorCode::WorkspaceRequest);
+    }
+
+    #[test]
+    fn a_lan_request_fills_the_default_port_only_when_asked() {
+        assert_eq!(lan_url("duck.local", None), "duck.local");
+        assert_eq!(lan_url("duck.local", Some(0)), "duck.local");
+        assert_eq!(lan_url("duck.local", Some(9000)), "ws://duck.local:9000");
+        assert_eq!(
+            lan_url("ws://duck.local:9000", Some(1234)),
+            "ws://duck.local:9000"
+        );
+    }
+
+    #[test]
+    fn requests_serialize_with_a_tag_the_ui_can_match() {
+        let lan = serde_json::to_value(ConnectRequest::Lan {
+            host: "duck.local".to_owned(),
+            port: Some(9000),
+        })
+        .unwrap();
+        assert_eq!(
+            lan,
+            json!({"kind": "lan", "host": "duck.local", "port": 9000})
+        );
+        let unix = serde_json::to_value(ConnectRequest::Unix {
+            socket: "/tmp/robotd.sock".to_owned(),
+        })
+        .unwrap();
+        assert_eq!(unix, json!({"kind": "unix", "socket": "/tmp/robotd.sock"}));
+    }
+}

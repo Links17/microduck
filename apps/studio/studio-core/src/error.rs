@@ -24,6 +24,8 @@ pub enum ErrorCode {
     TrainingJob = 5002,
     // 6000–6999 — workspace and UI
     WorkspaceState = 6001,
+    WorkspaceRequest = 6002,
+    WorkspaceNoSession = 6003,
     // 7000–7999 — logging and telemetry
     LoggingInit = 7001,
     // 9000–9999 — internal
@@ -58,6 +60,8 @@ const DESCRIPTIONS: &[(ErrorCode, &str)] = &[
     (ErrorCode::TrainingLaunch, "training launch failed"),
     (ErrorCode::TrainingJob, "training job failed"),
     (ErrorCode::WorkspaceState, "workspace state invalid"),
+    (ErrorCode::WorkspaceRequest, "workspace request invalid"),
+    (ErrorCode::WorkspaceNoSession, "no robot session"),
     (ErrorCode::LoggingInit, "logging initialization failed"),
     (ErrorCode::Internal, "internal error"),
 ];
@@ -79,6 +83,8 @@ impl ErrorCode {
         Self::TrainingLaunch,
         Self::TrainingJob,
         Self::WorkspaceState,
+        Self::WorkspaceRequest,
+        Self::WorkspaceNoSession,
         Self::LoggingInit,
         Self::Internal,
     ];
@@ -200,7 +206,7 @@ mod tests {
             actual,
             [
                 1001, 1002, 2001, 2002, 2003, 3001, 3002, 3003, 3004, 3005, 4001, 4002, 5001, 5002,
-                6001, 7001, 9001,
+                6001, 6002, 6003, 7001, 9001,
             ]
         );
     }
@@ -234,6 +240,8 @@ mod tests {
             (ErrorCode::TrainingLaunch, "training launch failed"),
             (ErrorCode::TrainingJob, "training job failed"),
             (ErrorCode::WorkspaceState, "workspace state invalid"),
+            (ErrorCode::WorkspaceRequest, "workspace request invalid"),
+            (ErrorCode::WorkspaceNoSession, "no robot session"),
             (ErrorCode::LoggingInit, "logging initialization failed"),
             (ErrorCode::Internal, "internal error"),
         ];
@@ -260,6 +268,8 @@ mod tests {
             (ErrorCode::TrainingLaunch, ErrorCategory::Training),
             (ErrorCode::TrainingJob, ErrorCategory::Training),
             (ErrorCode::WorkspaceState, ErrorCategory::Workspace),
+            (ErrorCode::WorkspaceRequest, ErrorCategory::Workspace),
+            (ErrorCode::WorkspaceNoSession, ErrorCategory::Workspace),
             (ErrorCode::LoggingInit, ErrorCategory::Logging),
             (ErrorCode::Internal, ErrorCategory::Internal),
         ];

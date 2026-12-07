@@ -6,11 +6,17 @@
 //! but it deliberately compiles no UI.
 
 #[cfg(target_arch = "wasm32")]
+mod api;
+#[cfg(target_arch = "wasm32")]
 mod app;
+#[cfg(target_arch = "wasm32")]
+mod connect;
 #[cfg(target_arch = "wasm32")]
 mod copy;
 #[cfg(target_arch = "wasm32")]
 mod panel;
+#[cfg(target_arch = "wasm32")]
+mod tauri;
 #[cfg(target_arch = "wasm32")]
 mod theme;
 

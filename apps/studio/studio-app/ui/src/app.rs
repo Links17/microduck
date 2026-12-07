@@ -1,12 +1,16 @@
 //! The shell: a topbar, a five-item sidebar and the selected panel.
 //!
-//! Everything here is static placeholder content. Adding a real action means a
-//! typed Tauri command backed by `studio-robot` or `studio-runtime`; no
-//! protocol strings belong in this file.
+//! The Connect panel talks to the Tauri command boundary; the other four are
+//! still placeholders. Adding a real action there means a typed Tauri command
+//! backed by `studio-robot` or `studio-runtime`; no protocol strings belong in
+//! this file.
 
 use leptos::prelude::*;
+use leptos::task::spawn_local;
 use studio_core::Locale;
 
+use crate::api::{self, RobotStateView, SessionFacts};
+use crate::connect::ConnectPanel;
 use crate::copy::{PanelText, catalog};
 use crate::panel::Panel;
 use crate::theme::Theme;
@@ -16,6 +20,22 @@ pub fn App() -> impl IntoView {
     let (panel, set_panel) = signal(Panel::Connect);
     let (locale, set_locale) = signal(Locale::default());
     let (theme, set_theme) = signal(Theme::default());
+    let (session, set_session) = signal(Option::<SessionFacts>::None);
+    let (robot_state, set_robot_state) = signal(Option::<RobotStateView>::None);
+
+    spawn_local(async move {
+        if let Ok(current) = api::session().await {
+            set_session.set(current);
+        }
+    });
+    spawn_local(async move {
+        let listener = crate::tauri::listen::<RobotStateView, _>("robot-state", move |snapshot| {
+            set_robot_state.set(Some(snapshot));
+        });
+        if let Err(error) = listener.await {
+            leptos::logging::debug_warn!("robot-state listener unavailable: {}", error.message);
+        }
+    });
 
     let switch_language = move |_| {
         set_locale.update(|current| {
@@ -39,7 +59,16 @@ pub fn App() -> impl IntoView {
                 </div>
 
                 <div class="topbar-actions">
-                    <span class="badge">{move || catalog(locale.get()).skeleton}</span>
+                    <span class="badge" class:online=move || session.get().is_some()>
+                        {move || {
+                            let text = catalog(locale.get()).connect;
+                            if session.get().is_some() {
+                                text.connected
+                            } else {
+                                text.not_connected
+                            }
+                        }}
+                    </span>
                     <button
                         type="button"
                         class="chip"
@@ -99,7 +128,20 @@ pub fn App() -> impl IntoView {
                 </nav>
 
                 <main class="content">
-                    {move || view! { <PanelSheet panel=panel.get() locale=locale.get() /> }}
+                    {move || match panel.get() {
+                        Panel::Connect => view! {
+                            <ConnectPanel
+                                session=session
+                                set_session=set_session
+                                robot_state=robot_state
+                                set_robot_state=set_robot_state
+                                locale=locale
+                            />
+                        }.into_any(),
+                        other => view! {
+                            <PanelSheet panel=other locale=locale.get() />
+                        }.into_any(),
+                    }}
                 </main>
             </div>
         </div>

@@ -6884,6 +6884,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "serde-wasm-bindgen"
+version = "0.6.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8302e169f0eddcc139c70f139d19d6467353af16f9fce27e8c30158036a1e16b"
+dependencies = [
+ "js-sys",
+ "serde",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "serde-xml-rs"
 version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7499,11 +7510,15 @@ dependencies = [
 name = "studio-app"
 version = "0.12.0"
 dependencies = [
+ "duck-ipc-proto",
  "serde",
  "serde_json",
+ "studio-core",
  "studio-logging",
+ "studio-robot",
  "tauri",
  "tauri-build",
+ "tokio",
  "tracing",
 ]
 
@@ -7511,8 +7526,13 @@ dependencies = [
 name = "studio-app-ui"
 version = "0.12.0"
 dependencies = [
+ "js-sys",
  "leptos",
+ "serde",
+ "serde-wasm-bindgen",
  "studio-core",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
 ]
 
 [[package]]

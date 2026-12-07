@@ -98,7 +98,11 @@ apps/studio/
 │       └── supervisor/       process group, ports, logs, restart budget (W4)
 ├── studio-app/               L2: Tauri 2 + Leptos (W3)
 │   ├── src-tauri/            commands, app state, window, updater
-│   └── ui/                   components, theme tokens, zh/en copy
+│   │   └── src/              session.rs, commands.rs, lib.rs
+│   ├── ui/                   components, theme tokens, zh/en copy
+│   │   └── src/              app.rs, connect.rs, api.rs, tauri.rs
+│   ├── index.html            Trunk entry; builds studio-app-ui
+│   └── Trunk.toml            dev server on 1420, output ui/dist
 └── studio-probe/             headless CLI for transport and CI checks
 ```
 
@@ -184,7 +188,21 @@ cargo clippy -p studio-core -p studio-logging -p studio-robot -p studio-runtime 
     --all-targets --features studio-robot/webrtc -- -D warnings
 cargo test -p studio-core -p studio-logging -p studio-robot -p studio-runtime -p studio-probe
 cargo test -p studio-robot --features webrtc
+cargo check -p studio-app
+cargo test -p studio-app
+cargo clippy -p studio-app --all-targets -D warnings
+cargo clippy -p studio-app-ui --target wasm32-unknown-unknown -- -D warnings
 ```
+
+The wasm bundle is built with Trunk from `studio-app/`:
+
+```bash
+trunk build --release
+```
+
+`studio-app` enables `studio-robot/webrtc`, so the Connect command's LAN path is
+part of the app build. The wasm UI is checked separately; a host-target build of
+`studio-app-ui` deliberately compiles no UI.
 
 The ub-mode companion gates run on the same tree:
 

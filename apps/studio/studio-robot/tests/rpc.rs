@@ -135,6 +135,37 @@ async fn timeout_drops_the_pending_entry() {
 }
 
 #[tokio::test]
+async fn a_recorded_session_replays_through_the_client() {
+    let (transport, handle) = FakeTransport::pair();
+    let (client, _) = RpcClient::start(Box::new(transport)).await.unwrap();
+    let mut state = client.state();
+
+    let responder = handle.clone();
+    tokio::spawn(async move {
+        responder.wait_sent(1).await;
+        for line in include_str!("fixtures/session.ndjson").lines() {
+            responder.push(line);
+        }
+    });
+
+    let policies = client
+        .call("robot.policies", json!({}), Duration::from_secs(1))
+        .await
+        .unwrap();
+    assert_eq!(policies["mode"], json!("walk"));
+
+    tokio::time::timeout(Duration::from_secs(1), state.changed())
+        .await
+        .expect("a state frame")
+        .unwrap();
+    assert_eq!(state.borrow().as_ref().unwrap()["policy"], json!("walk"));
+    assert_eq!(
+        client.last_notification("media.detections").await,
+        Some(json!({"n": 1}))
+    );
+}
+
+#[tokio::test]
 async fn a_closed_transport_fails_pending_calls() {
     let (transport, handle) = FakeTransport::pair();
     let (client, _) = RpcClient::start(Box::new(transport)).await.unwrap();

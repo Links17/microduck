@@ -22,8 +22,12 @@ custom-protocol = ["tauri/custom-protocol"]
 tauri-build = { version = "~2.6", features = [] }
 
 [dependencies]
+duck-ipc-proto = { path = "../../../../duck-ipc-proto" }
+studio-core = { path = "../../studio-core" }
 studio-logging = { path = "../../studio-logging" }
+studio-robot = { path = "../../studio-robot", features = ["webrtc"] }
 tauri = { version = "~2.11", features = [] }
+tokio = { workspace = true, features = ["sync", "time", "rt", "macros"] }
 tracing = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
