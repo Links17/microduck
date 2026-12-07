@@ -9,8 +9,8 @@ use leptos::task::spawn_local;
 use studio_core::Locale;
 
 use crate::api::{
-    ConnectRequest, IntentRequest, PolicySummary, RobotStateView, SessionFacts, SkillSummary,
-    TransportKind,
+    ConnectRequest, IntentRequest, PolicySummary, RobotStateView, SessionFacts, SkillEdit,
+    SkillSummary, TransportKind,
 };
 use crate::copy::catalog;
 use crate::panel::Panel;
@@ -60,6 +60,7 @@ fn disconnect_robot(
     robot_state: WriteSignal<Option<RobotStateView>>,
     policies: WriteSignal<Option<PolicySummary>>,
     skills: WriteSignal<Option<Vec<SkillSummary>>>,
+    trajectory: WriteSignal<Vec<[f64; 2]>>,
     busy: WriteSignal<bool>,
     error: WriteSignal<Option<String>>,
 ) {
@@ -70,12 +71,110 @@ fn disconnect_robot(
                 robot_state.set(None);
                 policies.set(None);
                 skills.set(None);
+                trajectory.set(Vec::new());
                 error.set(None);
             }
             Err(failure) => error.set(Some(failure.coded())),
         }
         busy.set(false);
     });
+}
+
+/// `None` is malformed; `Some(None)` is an omitted field.
+fn parse_duration(raw: &str) -> Option<Option<f64>> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Some(None);
+    }
+    raw.parse::<f64>()
+        .ok()
+        .filter(|duration| duration.is_finite() && *duration > 0.0)
+        .map(Some)
+}
+
+/// `None` is malformed; `Some(None)` is an omitted field.
+fn parse_command(raw: &str) -> Option<Option<[f64; 3]>> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Some(None);
+    }
+    let values: Option<Vec<f64>> = raw
+        .split(',')
+        .map(str::trim)
+        .map(|part| part.parse::<f64>().ok().filter(|value| value.is_finite()))
+        .collect();
+    let values = values.filter(|values| values.len() == 3)?;
+    Some(Some([values[0], values[1], values[2]]))
+}
+
+fn edit_skill(
+    request: SkillEdit,
+    error: WriteSignal<Option<String>>,
+    note: WriteSignal<Option<String>>,
+    policies: WriteSignal<Option<PolicySummary>>,
+    skills: WriteSignal<Option<Vec<SkillSummary>>>,
+    locale: ReadSignal<Locale>,
+) {
+    spawn_local(async move {
+        match crate::api::set_skill(request).await {
+            Ok(outcome) => {
+                note.set(Some(outcome.reason.unwrap_or_else(|| {
+                    catalog(locale.get()).connect.accepted.to_owned()
+                })));
+                refresh_robot(policies, skills, error);
+            }
+            Err(failure) => error.set(Some(failure.coded())),
+        }
+    });
+}
+
+fn remove_skill(
+    name: String,
+    error: WriteSignal<Option<String>>,
+    note: WriteSignal<Option<String>>,
+    policies: WriteSignal<Option<PolicySummary>>,
+    skills: WriteSignal<Option<Vec<SkillSummary>>>,
+    locale: ReadSignal<Locale>,
+) {
+    spawn_local(async move {
+        match crate::api::remove_skill(name).await {
+            Ok(outcome) => {
+                note.set(Some(outcome.reason.unwrap_or_else(|| {
+                    catalog(locale.get()).connect.accepted.to_owned()
+                })));
+                refresh_robot(policies, skills, error);
+            }
+            Err(failure) => error.set(Some(failure.coded())),
+        }
+    });
+}
+
+/// Fit the path into a 100×100 viewBox, with a margin and the y axis flipped
+/// so forward is up. A single point sits in the middle.
+fn plot(points: &[[f64; 2]]) -> (String, Option<(f64, f64)>) {
+    let (mut min_x, mut max_x) = (f64::INFINITY, f64::NEG_INFINITY);
+    let (mut min_y, mut max_y) = (f64::INFINITY, f64::NEG_INFINITY);
+    for [x, y] in points {
+        min_x = min_x.min(*x);
+        max_x = max_x.max(*x);
+        min_y = min_y.min(*y);
+        max_y = max_y.max(*y);
+    }
+    let span_x = (max_x - min_x).max(0.25);
+    let span_y = (max_y - min_y).max(0.25);
+    let scale = 84.0 / span_x.max(span_y);
+    let center_x = (min_x + max_x) / 2.0;
+    let center_y = (min_y + max_y) / 2.0;
+    let placed: Vec<(f64, f64)> = points
+        .iter()
+        .map(|[x, y]| (50.0 + (x - center_x) * scale, 50.0 - (y - center_y) * scale))
+        .collect();
+    let polyline = placed
+        .iter()
+        .map(|(x, y)| format!("{x:.2},{y:.2}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    (polyline, placed.last().copied())
 }
 
 fn send_intent(
@@ -121,6 +220,35 @@ pub fn ConnectPanel(
     let (policies, set_policies) = signal(Option::<PolicySummary>::None);
     let (skills, set_skills) = signal(Option::<Vec<SkillSummary>>::None);
     let (note, set_note) = signal(Option::<String>::None);
+    let (trajectory, set_trajectory) = signal(Vec::<[f64; 2]>::new());
+    let (skill_name, set_skill_name) = signal(String::new());
+    let (skill_duration, set_skill_duration) = signal(String::new());
+    let (skill_path, set_skill_path) = signal(String::new());
+    let (skill_command, set_skill_command) = signal(String::new());
+
+    Effect::new(move |_| {
+        let Some(state) = robot_state.get() else {
+            return;
+        };
+        let point = [state.odom.position[0], state.odom.position[1]];
+        if !point[0].is_finite() || !point[1].is_finite() {
+            return;
+        }
+        set_trajectory.update(|points| {
+            let moved = points.last().is_none_or(|last| {
+                let dx = last[0] - point[0];
+                let dy = last[1] - point[1];
+                dx * dx + dy * dy > 1e-6
+            });
+            if moved {
+                points.push(point);
+            }
+            if points.len() > 3000 {
+                let excess = points.len() - 3000;
+                points.drain(0..excess);
+            }
+        });
+    });
 
     let submit = move |event: leptos::ev::SubmitEvent| {
         event.prevent_default();
@@ -149,6 +277,7 @@ pub fn ConnectPanel(
         };
         set_error.set(None);
         set_note.set(None);
+        set_trajectory.set(Vec::new());
         set_busy.set(true);
         connect_robot(
             request,
@@ -171,6 +300,7 @@ pub fn ConnectPanel(
             set_robot_state,
             set_policies,
             set_skills,
+            set_trajectory,
             set_busy,
             set_error,
         );
@@ -180,6 +310,50 @@ pub fn ConnectPanel(
         set_error.set(None);
         set_note.set(None);
         refresh_robot(set_policies, set_skills, set_error);
+    };
+
+    let save_custom_skill = move |event: leptos::ev::SubmitEvent| {
+        event.prevent_default();
+        let text = catalog(locale.get_untracked()).connect;
+        let name = skill_name.get().trim().to_owned();
+        if name.is_empty() {
+            set_error.set(Some(text.skill_name.to_owned()));
+            return;
+        }
+        let Some(duration) = parse_duration(&skill_duration.get()) else {
+            set_error.set(Some(text.skill_invalid.to_owned()));
+            return;
+        };
+        let Some(command) = parse_command(&skill_command.get()) else {
+            set_error.set(Some(text.skill_invalid.to_owned()));
+            return;
+        };
+        let path = skill_path.get().trim().to_owned();
+        set_error.set(None);
+        edit_skill(
+            SkillEdit {
+                name,
+                path: (!path.is_empty()).then_some(path),
+                duration,
+                command,
+            },
+            set_error,
+            set_note,
+            set_policies,
+            set_skills,
+            locale,
+        );
+    };
+
+    let remove_custom_skill = move |_| {
+        let text = catalog(locale.get_untracked()).connect;
+        let name = skill_name.get().trim().to_owned();
+        if name.is_empty() {
+            set_error.set(Some(text.skill_name.to_owned()));
+            return;
+        }
+        set_error.set(None);
+        remove_skill(name, set_error, set_note, set_policies, set_skills, locale);
     };
 
     view! {
@@ -381,6 +555,66 @@ pub fn ConnectPanel(
                 }}
             </div>
 
+            <div class="card trail-card">
+                <div class="card-head">
+                    <h2>{move || copy.get().trajectory}</h2>
+                    <button
+                        type="button"
+                        class="ghost"
+                        on:click=move |_| set_trajectory.set(Vec::new())
+                    >
+                        {move || copy.get().clear}
+                    </button>
+                </div>
+                {move || {
+                    let points = trajectory.get();
+                    match points.last() {
+                        None => view! {
+                            <p class="note">{move || copy.get().trajectory_waiting}</p>
+                        }.into_any(),
+                        Some(last) => {
+                            let (polyline, now) = plot(&points);
+                            let text = copy.get();
+                            view! {
+                                <div class="trail">
+                                    <svg
+                                        class="trail-map"
+                                        viewBox="0 0 100 100"
+                                        role="img"
+                                        aria-label=text.trajectory
+                                    >
+                                        <polyline
+                                            points=polyline
+                                            fill="none"
+                                            stroke="currentColor"
+                                            stroke-width="1.4"
+                                            stroke-linejoin="round"
+                                        ></polyline>
+                                        {now.map(|(x, y)| view! {
+                                            <circle
+                                                cx=format!("{x:.2}")
+                                                cy=format!("{y:.2}")
+                                                r="2"
+                                                class="trail-now"
+                                            ></circle>
+                                        })}
+                                    </svg>
+                                    <p class="trail-meta">
+                                        {format!(
+                                            "{} {} · x {:.2} m · y {:.2} m",
+                                            points.len(),
+                                            text.samples,
+                                            last[0],
+                                            last[1],
+                                        )}
+                                    </p>
+                                </div>
+                            }.into_any()
+                        }
+                    }
+                }}
+            </div>
+
             <div class="card robot-card">
                 <div class="card-head">
                     <h2>{move || copy.get().policies}</h2>
@@ -487,6 +721,64 @@ pub fn ConnectPanel(
                     }
                     None => view! { <p class="note">{move || copy.get().empty_skills}</p> }.into_any(),
                 }}
+
+                <form class="skill-form" on:submit=save_custom_skill>
+                    <h3>{move || copy.get().custom_skill}</h3>
+                    <div class="fields">
+                        <label class="field">
+                            <span>{move || copy.get().skill_name}</span>
+                            <input
+                                type="text"
+                                prop:value=move || skill_name.get()
+                                on:input=move |event| set_skill_name.set(event_target_value(&event))
+                            />
+                        </label>
+                        <label class="field field-port">
+                            <span>{move || copy.get().skill_duration}</span>
+                            <input
+                                type="number"
+                                min="0"
+                                step="0.1"
+                                prop:value=move || skill_duration.get()
+                                on:input=move |event| set_skill_duration.set(event_target_value(&event))
+                            />
+                        </label>
+                        <label class="field">
+                            <span>{move || copy.get().skill_path}</span>
+                            <input
+                                type="text"
+                                prop:value=move || skill_path.get()
+                                on:input=move |event| set_skill_path.set(event_target_value(&event))
+                            />
+                        </label>
+                        <label class="field">
+                            <span>{move || copy.get().skill_command}</span>
+                            <input
+                                type="text"
+                                prop:value=move || skill_command.get()
+                                placeholder=move || copy.get().skill_command_hint
+                                on:input=move |event| set_skill_command.set(event_target_value(&event))
+                            />
+                        </label>
+                    </div>
+                    <div class="form-actions">
+                        <button
+                            type="submit"
+                            class="secondary"
+                            disabled=move || session.get().is_none()
+                        >
+                            {move || copy.get().save_skill}
+                        </button>
+                        <button
+                            type="button"
+                            class="ghost"
+                            disabled=move || session.get().is_none()
+                            on:click=remove_custom_skill
+                        >
+                            {move || copy.get().remove_skill}
+                        </button>
+                    </div>
+                </form>
             </div>
         </section>
     }

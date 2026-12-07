@@ -203,6 +203,14 @@ The wasm bundle is built with Trunk from `studio-app/`:
 trunk build --release
 ```
 
+The macOS `.app` is built by the Tauri CLI (2.11) from `studio-app/`; it runs
+`trunk build --release` first and writes
+`target/release/bundle/macos/Microduck Studio.app`:
+
+```bash
+cargo tauri build --bundles app
+```
+
 `studio-app` enables `studio-robot/webrtc`, so the Connect command's LAN path is
 part of the app build. The wasm UI is checked separately; a host-target build of
 `studio-app-ui` deliberately compiles no UI.

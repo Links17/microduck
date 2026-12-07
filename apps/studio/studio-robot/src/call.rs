@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use duck_ipc_proto::{
     Call, DoParams, Id, IntentResult, PoliciesResult, PolicyFetchParams, PolicyFetchResult,
-    Request, SkillParams, SkillsResult,
+    Request, SkillNameParams, SkillParams, SkillsResult,
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -99,6 +99,14 @@ impl RobotClient {
     /// Add or replace a skill in the robot's table. `robot.setSkill`.
     pub async fn set_skill(&self, params: SkillParams) -> Result<IntentResult> {
         self.call_as(&Call::RobotSetSkill(params)).await
+    }
+
+    /// Take a configured skill out of the table, restoring a built-in. `robot.removeSkill`.
+    pub async fn remove_skill(&self, name: impl Into<String>) -> Result<IntentResult> {
+        self.call_as(&Call::RobotRemoveSkill(SkillNameParams {
+            name: name.into(),
+        }))
+        .await
     }
 
     /// Run a one-shot skill, or toggle sit↔stand. `robot.do`.

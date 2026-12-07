@@ -87,6 +87,16 @@ gate and returns the accepted contract; `start_recording` /
 `stop_recording` own the CSV writer. Blocking process and file work runs on
 `spawn_blocking`, so a slow MuJoCo start cannot stall the WebView's event loop.
 
+Robot control is typed all the way down. `robot_set_skill` and
+`robot_remove_skill` mirror `robot.setSkill` / `robot.removeSkill` with the
+protocol's own `SkillParams` shape: a name is required, and path, duration and
+the three-axis command are optional, where omitted means the robot's default.
+The boundary refuses an empty name, a non-positive duration and a non-finite
+command before a session is needed. The Connect panel's trajectory view is
+derived from `robot.state`: it keeps the last 3,000 distinct odometry positions,
+normalises them into a 100×100 viewBox with the y axis flipped, and clears on
+disconnect. It is a view, not a recording.
+
 The wasm side is split the same way. `ui/src/tauri.rs` is the only module that
 touches `window.__TAURI__` (`app.withGlobalTauri`); `ui/src/api.rs` mirrors the
 command payloads in camelCase and wraps each command. A plain browser has no
@@ -179,6 +189,18 @@ switches with `robot.loadPolicy` or `robot.setSkill` — the channel owned by
 [`policy-channel-design.md`](policy-channel-design.md). Policies are unsigned;
 the studio shows provenance and SHA256 and asks for confirmation rather than
 inventing a signing scheme.
+
+## Packaging
+
+`tauri.conf.json` bundles a macOS `.app` for 12.0 and later, with
+`icons/icon.icns` and the DeveloperTool category. `cargo tauri build --bundles
+app` (Tauri CLI 2.11, whose MSRV matches the workspace's Rust 1.89) runs
+`trunk build --release` first and writes
+`target/release/bundle/macos/Microduck Studio.app` in the workspace target
+directory. The bundle is ad-hoc signed by the linker and not notarised:
+distribution needs a Developer ID identity and a signing/notarisation step,
+which v1 does not add. The app stays out of `default-members`, so a normal
+release build never pulls the desktop shell in.
 
 ## Not in v1
 

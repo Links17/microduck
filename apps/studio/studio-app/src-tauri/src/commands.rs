@@ -14,7 +14,7 @@ use tracing::{debug, warn};
 use crate::recording::{RecorderState, RecordingStarted, RecordingSummary};
 use crate::session::{
     ConnectRequest, FetchRequest, FetchSummary, IntentOutcome, IntentRequest, PolicySummary,
-    SessionFacts, SkillSummary, StudioState,
+    SessionFacts, SkillEdit, SkillSummary, StudioState,
 };
 use crate::simulation::{SimFacts, SimRequest, SimState, SimStatus};
 
@@ -76,6 +76,22 @@ pub async fn robot_intent(
     request: IntentRequest,
 ) -> Result<IntentOutcome, CommandError> {
     Ok(state.intent(request).await?)
+}
+
+#[tauri::command]
+pub async fn robot_set_skill(
+    state: State<'_, StudioState>,
+    request: SkillEdit,
+) -> Result<IntentOutcome, CommandError> {
+    Ok(state.set_skill(request).await?)
+}
+
+#[tauri::command]
+pub async fn robot_remove_skill(
+    state: State<'_, StudioState>,
+    name: String,
+) -> Result<IntentOutcome, CommandError> {
+    Ok(state.remove_skill(&name).await?)
 }
 
 #[tauri::command]

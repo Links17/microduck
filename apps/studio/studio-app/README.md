@@ -1,9 +1,9 @@
 # Microduck Studio app shell
 
-Tauri 2 + Leptos 0.9 desktop workbench for one duck. This is the W3 skeleton:
-a window, five panels (Connect, Simulate, Train, Models, Deploy), light/dark
-tokens and zh/en copy. Every panel is static placeholder content; there are no
-robot or runtime calls yet.
+Tauri 2 + Leptos 0.9 desktop workbench for one duck. The Connect panel talks to
+a robot over LAN or a Unix socket; the Simulate panel starts the `duck-body` +
+`robotd --sim` twin, gates an ONNX policy, and records `robot.state` to CSV.
+Train, Models and Deploy are still placeholders for their milestones.
 
 The boundary and mechanisms live in
 [`docs/design/studio-app-design.md`](../../../docs/design/studio-app-design.md);
@@ -26,8 +26,8 @@ the one `cargo check -p studio-app` checks.
 
 - Rust 1.89 with the `wasm32-unknown-unknown` target:
   `rustup target add wasm32-unknown-unknown`
-- Trunk: `cargo install trunk --locked`
-- Tauri CLI: `cargo install tauri-cli --version '^2' --locked`
+- Trunk 0.21 (0.22 needs Rust 1.96): `cargo install trunk --version =0.21.14 --locked`
+- Tauri CLI 2.11 (2.12 raises its MSRV): `cargo install tauri-cli --version =2.11.0 --locked`
 - The host WebView stack Tauri needs (macOS: Xcode command-line tools;
   Linux: `webkit2gtk-4.1` and the Tauri prerequisites for your distro).
 
@@ -42,6 +42,18 @@ cargo tauri dev
 ```
 
 Both commands run from `apps/studio/studio-app`.
+
+## Package (macOS)
+
+```bash
+cargo tauri build --bundles app
+```
+
+`beforeBuildCommand` runs `trunk build --release`; the bundle is written to
+`target/release/bundle/macos/Microduck Studio.app` (the workspace target
+directory). It is an unsigned development bundle: distributing it needs a
+Developer ID identity and notarisation, which v1 does not do. `tauri.conf.json`
+sets the macOS minimum to 12.0 and uses `icons/icon.icns`.
 
 ## Checks
 

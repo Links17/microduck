@@ -14,6 +14,8 @@
 | Local ONNX simulation | `simulation_*`, embedded viewer script; `studio-runtime/src/sim.rs`, `ui/src/simulate.rs` | approx (orchestrates `duck-body` + `robotd --sim`) |
 | Checkpoint simulation | `simulation_backend`, `checkpoint_browser` | approx (orchestrates `infer_policy.py`) |
 | ONNX contract gate (65→15, 61→14) | `studio-core/src/model`, mirrored from `duck-control/src/policy.rs` | exact |
+| Skill table editing (`robot.setSkill`/`removeSkill`) | `studio-app/src-tauri/src/session.rs`, `ui/src/connect.rs` | exact |
+| Desktop app packaging (macOS `.app`) | `src-tauri/tauri.conf.json`, `studio-app/README.md` | approx (ad-hoc, unsigned) |
 | CSV / NPZ / XML inputs | AOT strings, `wonderduck_visuals.py`; `studio-app/src-tauri/src/recording.rs` | approx (CSV recording; NPZ/XML input later) |
 | Speed multiplier, pause, stop | AOT strings, embedded viewer | approx |
 | Local NVIDIA training | `local_training`, `runtime_hardware` | approx (Linux only) |

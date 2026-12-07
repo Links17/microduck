@@ -8,7 +8,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use duck_ipc_proto::PolicyFetchParams;
+use duck_ipc_proto::{PolicyFetchParams, SkillParams};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use studio_core::{Error, ErrorCode, Result};
@@ -79,6 +79,21 @@ pub struct SkillSummary {
     pub duration: Option<f64>,
     pub overridden: bool,
     pub built_in: bool,
+}
+
+/// A configured skill to add or replace. Omitted fields mean the robot's
+/// defaults, which is what `robot.setSkill` documents: a name with only a
+/// duration overrides a built-in's timing without naming its file.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillEdit {
+    pub name: String,
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub duration: Option<f64>,
+    #[serde(default)]
+    pub command: Option<[f64; 3]>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -316,6 +331,68 @@ impl StudioState {
         })
     }
 
+    pub async fn set_skill(&self, edit: SkillEdit) -> Result<IntentOutcome> {
+        let name = edit.name.trim();
+        if name.is_empty() {
+            return Err(Error::with_code(
+                ErrorCode::WorkspaceRequest,
+                "a skill name is required",
+            ));
+        }
+        if let Some(duration) = edit.duration
+            && (!duration.is_finite() || duration <= 0.0)
+        {
+            return Err(Error::with_code(
+                ErrorCode::WorkspaceRequest,
+                "a skill duration must be a positive number of seconds",
+            ));
+        }
+        if let Some(command) = edit.command
+            && command.iter().any(|value| !value.is_finite())
+        {
+            return Err(Error::with_code(
+                ErrorCode::WorkspaceRequest,
+                "a skill command must be three finite numbers",
+            ));
+        }
+        let path = edit
+            .path
+            .as_deref()
+            .map(str::trim)
+            .filter(|path| !path.is_empty())
+            .map(str::to_owned);
+        let client = self.client().await?;
+        let result = client
+            .set_skill(SkillParams {
+                name: name.to_owned(),
+                path,
+                duration: edit.duration,
+                command: edit.command,
+                ..SkillParams::default()
+            })
+            .await?;
+        Ok(IntentOutcome {
+            accepted: result.accepted,
+            reason: result.reason,
+        })
+    }
+
+    pub async fn remove_skill(&self, name: &str) -> Result<IntentOutcome> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(Error::with_code(
+                ErrorCode::WorkspaceRequest,
+                "a skill name is required",
+            ));
+        }
+        let client = self.client().await?;
+        let result = client.remove_skill(name).await?;
+        Ok(IntentOutcome {
+            accepted: result.accepted,
+            reason: result.reason,
+        })
+    }
+
     pub async fn fetch_policy(&self, request: FetchRequest) -> Result<FetchSummary> {
         let repo = request.repo.trim();
         if repo.is_empty() {
@@ -531,6 +608,67 @@ mod tests {
             })
             .await
             .unwrap_err();
+        assert_eq!(error.code(), ErrorCode::WorkspaceRequest);
+    }
+
+    #[tokio::test]
+    async fn setting_a_skill_sends_the_typed_params_and_returns_the_reply() {
+        let state = StudioState::new();
+        let (transport, handle) = FakeTransport::pair();
+        state
+            .connect_transport(Box::new(transport), TransportKind::Unix, "fake")
+            .await
+            .unwrap();
+
+        let responder = handle.clone();
+        tokio::spawn(async move {
+            let lines = responder.wait_sent(1).await;
+            let request: Value = serde_json::from_str(&lines[0]).unwrap();
+            assert_eq!(request["method"], "robot.setSkill");
+            assert_eq!(request["params"]["name"], "sit_toggle");
+            assert_eq!(request["params"]["duration"], 2.5);
+            assert!(request["params"].get("path").is_none());
+            let id = request["id"].as_u64().unwrap();
+            responder.push(
+                json!({"jsonrpc": "2.0", "id": id, "result": {"accepted": true}}).to_string(),
+            );
+        });
+
+        let outcome = state
+            .set_skill(SkillEdit {
+                name: " sit_toggle ".to_owned(),
+                path: Some("  ".to_owned()),
+                duration: Some(2.5),
+                command: None,
+            })
+            .await
+            .unwrap();
+        assert!(outcome.accepted);
+    }
+
+    #[tokio::test]
+    async fn a_skill_edit_is_validated_before_a_session_is_needed() {
+        let state = StudioState::new();
+        for edit in [
+            SkillEdit {
+                name: " ".to_owned(),
+                ..SkillEdit::default()
+            },
+            SkillEdit {
+                name: "bow".to_owned(),
+                duration: Some(0.0),
+                ..SkillEdit::default()
+            },
+            SkillEdit {
+                name: "bow".to_owned(),
+                command: Some([f64::NAN, 0.0, 0.0]),
+                ..SkillEdit::default()
+            },
+        ] {
+            let error = state.set_skill(edit).await.unwrap_err();
+            assert_eq!(error.code(), ErrorCode::WorkspaceRequest);
+        }
+        let error = state.remove_skill(" ").await.unwrap_err();
         assert_eq!(error.code(), ErrorCode::WorkspaceRequest);
     }
 

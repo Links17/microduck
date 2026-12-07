@@ -14,7 +14,7 @@ mod simulation;
 pub use recording::{RecorderState, RecordingStarted, RecordingSummary};
 pub use session::{
     ConnectRequest, FetchRequest, FetchSummary, IntentOutcome, IntentRequest, PolicySummary,
-    SessionFacts, SkillSummary, SlotSummary, StudioState, TransportKind,
+    SessionFacts, SkillEdit, SkillSummary, SlotSummary, StudioState, TransportKind,
 };
 pub use simulation::{SimFacts, SimLogs, SimPhase, SimRequest, SimState, SimStatus};
 
@@ -33,6 +33,8 @@ pub fn run() {
             commands::robot_policies,
             commands::robot_skills,
             commands::robot_intent,
+            commands::robot_set_skill,
+            commands::robot_remove_skill,
             commands::fetch_policy,
             commands::sim_start,
             commands::sim_stop,

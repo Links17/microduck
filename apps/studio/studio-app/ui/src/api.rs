@@ -68,6 +68,15 @@ pub struct SkillSummary {
     pub built_in: bool,
 }
 
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillEdit {
+    pub name: String,
+    pub path: Option<String>,
+    pub duration: Option<f64>,
+    pub command: Option<[f64; 3]>,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum IntentRequest {
@@ -241,6 +250,16 @@ struct RecordingArgs {
     path: String,
 }
 
+#[derive(Serialize)]
+struct SkillArgs {
+    request: SkillEdit,
+}
+
+#[derive(Serialize)]
+struct RemoveSkillArgs {
+    name: String,
+}
+
 pub async fn connect(request: ConnectRequest) -> Result<SessionFacts, UiError> {
     invoke("connect", ConnectArgs { request }).await
 }
@@ -263,6 +282,14 @@ pub async fn skills() -> Result<Vec<SkillSummary>, UiError> {
 
 pub async fn intent(request: IntentRequest) -> Result<IntentOutcome, UiError> {
     invoke("robot_intent", IntentArgs { request }).await
+}
+
+pub async fn set_skill(request: SkillEdit) -> Result<IntentOutcome, UiError> {
+    invoke("robot_set_skill", SkillArgs { request }).await
+}
+
+pub async fn remove_skill(name: String) -> Result<IntentOutcome, UiError> {
+    invoke("robot_remove_skill", RemoveSkillArgs { name }).await
 }
 
 pub async fn sim_start(request: SimRequest) -> Result<SimStart, UiError> {

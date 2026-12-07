@@ -28,6 +28,14 @@
     }
   },
   "bundle": {
-    "active": false
+    "active": true,
+    "targets": ["app"],
+    "icon": ["icons/icon.icns"],
+    "category": "DeveloperTool",
+    "shortDescription": "Microduck Studio desktop workbench",
+    "longDescription": "Connect, simulate, train and deploy policies for a Microduck robot.",
+    "macOS": {
+      "minimumSystemVersion": "12.0"
+    }
   }
 }
