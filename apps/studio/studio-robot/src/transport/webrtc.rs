@@ -374,9 +374,11 @@ async fn negotiate(
                         "signalling closed before the control channel opened",
                     ));
                 };
-                match parse_signalling(&raw)? {
-                    SignallingMessage::Ice { candidate } => add_remote_ice(peer_connection, candidate).await,
-                    SignallingMessage::EndSession { reason } => {
+                match session_event(parse_signalling(&raw)?) {
+                    SessionEvent::RemoteIce(candidate) => {
+                        add_remote_ice(peer_connection, candidate).await
+                    }
+                    SessionEvent::Ended(reason) => {
                         return Err(Error::with_code(
                             ErrorCode::TransportClosed,
                             format!(
@@ -385,7 +387,8 @@ async fn negotiate(
                             ),
                         ));
                     }
-                    _ => {}
+                    SessionEvent::Refused(details) => return Err(refused(details)),
+                    SessionEvent::Ignore => {}
                 }
             }
             _ = sleep_until(deadline) => {
@@ -493,17 +496,26 @@ fn spawn_signalling_reader(
         loop {
             match read_next_text(&mut source).await {
                 Ok(Some(raw)) => match parse_signalling(&raw) {
-                    Ok(SignallingMessage::Ice { candidate }) => {
-                        add_remote_ice(&peer_connection, candidate).await;
-                    }
-                    Ok(SignallingMessage::EndSession { reason }) => {
-                        info!(
-                            reason = reason.as_deref().unwrap_or("no reason given"),
-                            "the robot ended the WebRTC session"
-                        );
-                        break;
-                    }
-                    Ok(_) => {}
+                    Ok(message) => match session_event(message) {
+                        SessionEvent::RemoteIce(candidate) => {
+                            add_remote_ice(&peer_connection, candidate).await;
+                        }
+                        SessionEvent::Ended(reason) => {
+                            info!(
+                                reason = reason.as_deref().unwrap_or("no reason given"),
+                                "the robot ended the WebRTC session"
+                            );
+                            break;
+                        }
+                        SessionEvent::Refused(details) => {
+                            warn!(
+                                details = %details,
+                                "the signalling server refused the session; closing it"
+                            );
+                            break;
+                        }
+                        SessionEvent::Ignore => {}
+                    },
                     Err(error) => {
                         warn!(error = %error.coded(), "ignoring a malformed signalling message");
                     }
@@ -741,6 +753,34 @@ fn number_or_string(value: Option<&Value>) -> Option<u64> {
     }
 }
 
+/// What a signalling message means once a session exists.
+///
+/// Shared by the wait for `control` and the reader that outlives it, so a
+/// refusal cannot be ignored by one path while the other handles it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum SessionEvent {
+    RemoteIce(IceCandidate),
+    Ended(Option<String>),
+    Refused(String),
+    Ignore,
+}
+
+fn session_event(message: SignallingMessage) -> SessionEvent {
+    match message {
+        SignallingMessage::Ice { candidate } => SessionEvent::RemoteIce(candidate),
+        SignallingMessage::EndSession { reason } => SessionEvent::Ended(reason),
+        SignallingMessage::Error { details } => SessionEvent::Refused(details),
+        _ => SessionEvent::Ignore,
+    }
+}
+
+fn refused(details: String) -> Error {
+    Error::with_code(
+        ErrorCode::RpcRejected,
+        format!("the robot's signalling server refused the session: {details}"),
+    )
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 enum Phase {
     #[default]
@@ -818,10 +858,7 @@ impl Handshake {
             }
             SignallingMessage::Ice { candidate } => Ok(Step::RemoteIce { candidate }),
             SignallingMessage::EndSession { reason } => Ok(Step::Ended { reason }),
-            SignallingMessage::Error { details } => Err(Error::with_code(
-                ErrorCode::RpcRejected,
-                format!("the robot's signalling server refused the session: {details}"),
-            )),
+            SignallingMessage::Error { details } => Err(refused(details)),
             SignallingMessage::Unknown { kind } => {
                 debug!(kind, "ignoring an unknown signalling message");
                 Ok(Step::None)
@@ -1116,6 +1153,51 @@ mod tests {
             })
             .unwrap_err();
         assert_eq!(error.code(), ErrorCode::RpcRejected);
+    }
+
+    #[test]
+    fn a_signalling_error_after_negotiation_is_a_refusal() {
+        let event = session_event(SignallingMessage::Error {
+            details: "no such peer".to_owned(),
+        });
+        assert_eq!(event, SessionEvent::Refused("no such peer".to_owned()));
+        assert_eq!(
+            refused("no such peer".to_owned()).code(),
+            ErrorCode::RpcRejected
+        );
+    }
+
+    #[test]
+    fn session_events_keep_ice_and_end_session_and_ignore_the_rest() {
+        let candidate = IceCandidate {
+            candidate: "candidate:1".to_owned(),
+            sdp_mline_index: Some(0),
+            sdp_mid: Some("0".to_owned()),
+        };
+        assert_eq!(
+            session_event(SignallingMessage::Ice {
+                candidate: candidate.clone()
+            }),
+            SessionEvent::RemoteIce(candidate)
+        );
+        assert_eq!(
+            session_event(SignallingMessage::EndSession {
+                reason: Some("replaced".to_owned())
+            }),
+            SessionEvent::Ended(Some("replaced".to_owned()))
+        );
+        assert_eq!(
+            session_event(SignallingMessage::Unknown {
+                kind: "peerStatusChanged".to_owned()
+            }),
+            SessionEvent::Ignore
+        );
+        assert_eq!(
+            session_event(SignallingMessage::Offer {
+                sdp: "v=0\r\n".to_owned()
+            }),
+            SessionEvent::Ignore
+        );
     }
 
     #[test]

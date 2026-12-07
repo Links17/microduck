@@ -46,13 +46,13 @@ All commands were run from the worktree root.
 | command | result |
 |---|---|
 | `cargo check -p studio-robot --features webrtc --offline` | **passed** |
-| `cargo test -p studio-robot --features webrtc --offline` | **passed**: 17 unit tests, 7 existing RPC tests, 1 loopback test; hardware test ignored |
+| `cargo test -p studio-robot --features webrtc --offline` | **passed**: 19 unit tests, 7 existing RPC tests, 1 loopback test; hardware test ignored |
 | `cargo clippy -p studio-robot --features webrtc --all-targets --offline -- -D warnings` | **passed** |
 | `cargo fmt --all -- --check` | **passed** |
 
 ### Unit tests (run)
 
-The 17 tests beside the implementation cover:
+The 19 tests beside the implementation cover:
 
 - `welcome` peer id; `list` producer ids and `meta` with `api_version` as both a
   number and a string (the GStreamer `GstStructure` path sends a string);
@@ -62,7 +62,10 @@ The 17 tests beside the implementation cover:
 - the full handshake sequence `welcome → list → startSession → sessionStarted →
   offer`, including an offer that arrives before `sessionStarted`;
 - an empty producer list becoming a transport error (`1001`), and a signalling
-  `error` becoming a rejection (`2003`).
+  `error` becoming a rejection (`2003`);
+- the shared post-negotiation message classification: ICE and `endSession` are
+  kept, everything else is ignored, and a signalling `error` is a `2003`
+  refusal on **both** the wait for `control` and the reader that outlives it.
 
 ### In-process DTLS/SCTP test (run)
 
