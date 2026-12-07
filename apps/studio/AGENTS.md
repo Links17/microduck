@@ -6,6 +6,48 @@ right layer the first time.
 
 Read this before adding a crate, a module, an error, or a helper.
 
+## Coding standard: ub-mode
+
+Every change follows Uncle Bob's [`ub-mode`](https://github.com/unclebob/ub-mode):
+**First make it work, then make it right, then follow practice.**
+
+**Work**
+
+- One decision lives in one place; ship the smallest edit that solves the problem.
+- Get the data shape right before writing logic; make illegal states impossible to represent.
+- Write the failing test first, see it fail for the expected reason, then make the smallest change
+  that passes. If an honest test is impractical (hardware, a window), say so and add the smallest
+  observable check instead of a bad test.
+- Parse untrusted data once at the boundary; inside, trust the parsed value.
+- Make operations idempotent: a retry, or a crash halfway through, ends in the same state.
+- Do not share mutable state. If a concurrent writer would matter, give each writer its own; if
+  they must share, allow exactly one writer and enforce it in the structure.
+
+**Right**
+
+- Fix the root cause; a guard that hides a crash is not a fix.
+- Sequence work into small verifiable units; finish one and check it before the next.
+- Test behavior, not implementation: call the code the way its user does and assert what that
+  user sees.
+- Keep every function under **CRAP 10** (`complexity² × (1 − coverage) + complexity`),
+  duplication **below 0.8**, and mutation survivors at zero. The companion tools are
+  [`crapper`](https://github.com/unclebob/crapper),
+  [`dryer`](https://github.com/unclebob/dryer) and
+  [`mutator`](https://github.com/unclebob/mutator). If one is not installed, say so and use the
+  closest deterministic check; never claim it ran.
+- Refactor by pinning behavior, changing structure, and proving behavior did not change.
+
+**Practice**
+
+- Keep a log of actions and reasons; report it when the change is done.
+- Commit often, in small ordered commits. Each commit says why, what changed, and how it was
+  proved.
+- Push to the main line only when the branch has been reviewed and is green.
+
+The Rust baseline already enforces part of this: `cargo fmt`, clippy with `-D warnings`,
+`cargo test`, and the numeric error-code table. The companion tools are additional gates, not
+replacements.
+
 ## Layers
 
 Dependencies point inward. A lower layer never imports a higher one.

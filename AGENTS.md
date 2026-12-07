@@ -4,6 +4,12 @@
 is the short list of things that are easy to get backwards, and where the answer lives when they
 are not here.
 
+## Coding standard
+
+Every change follows Uncle Bob's [`ub-mode`](https://github.com/unclebob/ub-mode): first make it
+work, then make it right, then follow practice. The studio's concrete checklist and quality gates
+are in [`apps/studio/AGENTS.md`](apps/studio/AGENTS.md); the same discipline applies to daemon code.
+
 ## Docs own mechanisms; one page each
 
 `docs/README.md` assigns every mechanism to one design doc. When a fact belongs to a page listed
