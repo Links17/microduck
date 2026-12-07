@@ -1,0 +1,108 @@
+# The desktop studio
+
+**Status: planned. Nothing here is shipped.** This page owns the *desktop app's*
+boundary: what it talks to, what it downloads, and what it deliberately does not
+do. It is a workspace tool like `duckctl` — never cross-built into a release,
+excluded from `default-members`, and still covered by `cargo test --workspace`.
+
+## What it is
+
+A Tauri 2 + Leptos desktop workbench for one duck: connect, simulate, train,
+keep a model library, and deploy a policy. Its target is feature parity with
+Hiwonder's WonderRL, audited in `apps/studio/PARITY.md`. Branding, assets and
+copy are Microduck's; the parity matrix is the contract, not a claim of
+byte-identical UI.
+
+## Layers and folders
+
+The app is four crates with a one-way dependency direction: `studio-app` (Tauri + Leptos) →
+`studio-robot` / `studio-runtime` → `studio-core`. The core holds domain values, the error
+code table, shared utilities and i18n, and performs no I/O. Adapters own the robot contract
+and the on-demand runtime. [`apps/studio/AGENTS.md`](../../apps/studio/AGENTS.md) owns the
+exact folder map, the per-folder responsibility and the rules that keep the direction from
+inverting; this page does not repeat them.
+
+## Error codes
+
+Every failure that reaches the UI has one stable numeric code from
+`studio-core/src/error.rs`. Ranges are `1000–1999` transport, `2000–2999` protocol/RPC,
+`3000–3999` runtime, `4000–4999` models, `5000–5999` training, `6000–6999` workspace,
+`7000–7999` logging/telemetry, `9000–9999` internal. Codes are pure digits with no prefix,
+are never renumbered, and the UI shows `[1001] message`; logs start with the same string.
+Robot-provided JSON-RPC codes are preserved inside `Error::Rpc`, not folded into the studio
+code.
+
+## Logging
+
+One `tracing` subscriber, installed by `studio-logging`, is shared by the app and
+`studio-probe`. It writes UTC RFC3339 lines to stderr and, when a directory is configured,
+a daily `studio.log` (human-readable, or JSON lines). The filter is `--log-level`, then
+`STUDIO_LOG`, then `RUST_LOG`, then `info`. Libraries emit events and never print; failures
+are logged through `Error::coded()` and any payload that must be logged passes through
+`util::json::redact` first. [`apps/studio/AGENTS.md`](../../apps/studio/AGENTS.md) owns the
+developer-facing rules.
+
+## Transport
+
+The robot's control contract is owned by [`remote-webrtc.md`](remote-webrtc.md)
+and [`duck-ipc-proto`](../../duck-ipc-proto/src/lib.rs). The studio consumes it
+and adds nothing:
+
+- **LAN**: `ws://<robot>:8443` signalling (`welcome` → `list` →
+  `startSession` → `peer{sdp,ice}`), then JSON-RPC 2.0 NDJSON on the `control`
+  datachannel.
+- **BLE**: the same lines over `btd`'s framing, for pairing and discovery.
+- **Unix socket**: `/run/robotd.sock` on the board, for development and the
+  `duck-body` twin.
+
+`mediad` deliberately does not correlate replies
+([`remote-webrtc.md`](remote-webrtc.md) §5). The studio's RPC client owns the
+`id` table, drops late or unknown-id replies, keeps the latest `robot.state`,
+and never retries a mutating call.
+
+Rust WebRTC ↔ GStreamer `webrtcsink` interoperability is the first thing to
+prove. If the `webrtc` crate cannot complete DTLS, the client moves to
+`gstreamer-rs`, which is the robot's own stack.
+
+## Runtime components
+
+The installed app carries no Python. A component manifest
+(`schema`, `revision`, `platform`, `accelerator`, `components[]`) names
+independently downloadable pieces:
+
+| component | contents | loaded when |
+|---|---|---|
+| `python-base` | CPython 3.12 + uv | first simulation or training |
+| `sim-cpu` | mujoco, onnxruntime, numpy | simulation / export |
+| `train-cuda` | torch, warp-lang, mjlab, rsl_rl, BAM | training on an NVIDIA host |
+| `assets` | scenes, appearance meshes, official models | simulation |
+
+Versions follow `microduck_rl`'s `uv.lock`, never a floating resolve on the
+user's machine. Downloads resume, verify SHA256 before an atomic rename, and
+never leave a half-installed component marked installed.
+
+## Simulation
+
+The studio orchestrates the existing twin; it does not reimplement MuJoCo.
+`infer_policy.py` is the policy rehearsal reference, and `duck-body` +
+`robotd --sim` is the deploy-verification twin
+([`simulation.md`](simulation.md) owns the seam). WebGPU/`wgpu` is the display
+path, not a physics engine. A Rust scene renderer is post-v1 and must be
+validated against `infer_policy.py --save-csv`.
+
+## Models and deployment
+
+A model is a `.pt` checkpoint, an imported ONNX, or a published policy. Export
+uses `microduck_rl scripts/export.py`; publishing uses `microduck_rl publish`
+to the Hub. The robot fetches with `policy.fetch` and switches with
+`robot.loadPolicy` or `robot.setSkill` — the channel owned by
+[`policy-channel-design.md`](policy-channel-design.md). Policies are unsigned;
+the studio shows provenance and SHA256 and asks for confirmation rather than
+inventing a signing scheme.
+
+## Not in v1
+
+Rust MuJoCo physics, Windows, macOS local training, W&B integration, remote
+rendezvous beyond HF OAuth on publish, app auto-update, official-model
+download, W&B export, in-app video, and multi-robot simulation. Each is `out`
+in `PARITY.md`; adding one starts with this page, not with a flag.

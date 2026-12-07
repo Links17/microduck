@@ -1,0 +1,12 @@
+[package]
+name = "studio-logging"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+studio-core = { path = "../studio-core" }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["env-filter", "json", "time"] }
+tracing-appender = { workspace = true }
