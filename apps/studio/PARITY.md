@@ -5,19 +5,19 @@
 | WonderRL capability | Evidence | Studio v1 |
 |---|---|---|
 | Workbench shell, five panels, page transitions | AOT modules `workbench_*`, `wonder_page_*` | exact |
-| Design system, light/dark, custom title bar | AOT modules `wonder_palette/theme/controls` | exact |
+| Design system, light/dark, custom title bar | AOT modules `wonder_palette/theme/controls`; `ui/style.css` | approx (tokens and light/dark; native macOS title bar) |
 | Chinese interface, English toggle | AOT UTF-16 string pool | exact |
-| Product selection (WonderDuck) | `wonder_product*`, asset `products/microduck.png` | exact |
+| Product selection (WonderDuck) | `wonder_product*`, asset `products/microduck.png` | out v1 (one product, so no selection screen) |
 | Login, register, forgot password, avatar | `auth_*`, `account_*`, `avatar_picker`; `src-tauri/src/profile.rs` | approx (local profile name only; Hiwonder accounts out) |
-| Runtime catalog, download, resume, SHA256 | `runtime_catalog/download/managed_runtime/package` | exact |
-| On-demand runtime components | Runtime manifest (`macos-arm64-cpu`, `*-cuda`, …) | exact |
+| Runtime catalog, download, resume, SHA256 | `runtime_catalog/download/managed_runtime/package`; `studio-runtime/src/{source,store,install}` | out v1 (installer libraries are tested; the app takes a user-provided `microduck_rl` checkout and checks it) |
+| On-demand runtime components | Runtime manifest (`macos-arm64-cpu`, `*-cuda`, …) | out v1 (manifest and DAG types exist; no download UI yet) |
 | Local ONNX simulation | `simulation_*`, embedded viewer script; `studio-runtime/src/sim.rs`, `ui/src/simulate.rs` | approx (orchestrates `duck-body` + `robotd --sim`) |
-| Checkpoint simulation | `simulation_backend`, `checkpoint_browser` | approx (orchestrates `infer_policy.py`) |
+| Checkpoint simulation | `simulation_backend`, `checkpoint_browser` | out v1 (the twin runs ONNX; a `.pt` is exported first) |
 | ONNX contract gate (65→15, 61→14) | `studio-core/src/model`, mirrored from `duck-control/src/policy.rs` | exact |
 | Skill table editing (`robot.setSkill`/`removeSkill`) | `studio-app/src-tauri/src/session.rs`, `ui/src/connect.rs` | exact |
 | Desktop app packaging (macOS `.app`) | `src-tauri/tauri.conf.json`, `studio-app/README.md` | approx (ad-hoc, unsigned) |
 | CSV / NPZ / XML inputs | AOT strings, `wonderduck_visuals.py`; `studio-app/src-tauri/src/recording.rs` | approx (CSV recording; NPZ/XML input later) |
-| Speed multiplier, pause, stop | AOT strings, embedded viewer | approx |
+| Speed multiplier, pause, stop | AOT strings, embedded viewer | out v1 (start and stop only) |
 | Local NVIDIA training | `local_training`, `runtime_hardware`; `studio-runtime/src/training.rs`, `ui/src/train.rs` | approx (orchestrates `uv run train`; Linux GPU only) |
 | SSH remote training | `ssh_cloud_*`, `wonderduck_remote_job.py`; `studio-runtime/src/training.rs` | exact (system `ssh`, `BatchMode=yes`) |
 | Task registry (34 Microduck tasks) | `microduck_rl list-envs`; `parse_task_table` | exact (read dynamically) |
