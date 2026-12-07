@@ -9,4 +9,8 @@ license.workspace = true
 studio-core = { path = "../studio-core" }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2 = "0.11.0"
 tracing = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3"
