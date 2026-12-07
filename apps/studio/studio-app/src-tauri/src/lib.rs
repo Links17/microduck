@@ -7,14 +7,18 @@
 use tracing::info;
 
 mod commands;
+mod environment;
 mod models;
+mod profile;
 mod recording;
 mod session;
 mod simulation;
 mod training;
 mod workspace;
 
+pub use environment::{EnvironmentFact, EnvironmentItem, EnvironmentRequest};
 pub use models::ModelState;
+pub use profile::{Profile, ProfileState};
 pub use recording::{RecorderState, RecordingStarted, RecordingSummary};
 pub use session::{
     ConnectRequest, FetchRequest, FetchSummary, IntentOutcome, IntentRequest, LoadOutcome,
@@ -37,6 +41,7 @@ pub fn run() {
         .manage(RecorderState::new())
         .manage(TrainingState::new())
         .manage(ModelState::new())
+        .manage(ProfileState::new())
         .invoke_handler(tauri::generate_handler![
             commands::connect,
             commands::disconnect,
@@ -68,6 +73,9 @@ pub fn run() {
             commands::model_path,
             commands::model_export,
             commands::model_publish,
+            commands::environment_check,
+            commands::profile_get,
+            commands::profile_save,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Microduck Studio");

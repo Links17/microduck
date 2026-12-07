@@ -6,7 +6,8 @@ a robot over LAN or a Unix socket; the Simulate panel starts the `duck-body` +
 Train panel runs `microduck_rl`'s own `uv run train` locally or over SSH and
 tracks its reward curve, checkpoints and history; Models imports, exports and
 publishes policies from a local library; Deploy fetches one from the Hub or loads
-a slot from a path the duck can see.
+a slot from a path the duck can see. The title bar keeps a local profile name;
+the Simulate panel checks the runtime paths before a start.
 
 The boundary and mechanisms live in
 [`docs/design/studio-app-design.md`](../../../docs/design/studio-app-design.md);

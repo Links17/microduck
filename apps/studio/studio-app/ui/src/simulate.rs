@@ -10,7 +10,8 @@ use leptos::task::spawn_local;
 use studio_core::Locale;
 
 use crate::api::{
-    self, ModelShape, RecordingSummary, SessionFacts, SimPhase, SimRequest, SimStatus,
+    self, EnvironmentFact, EnvironmentItem, EnvironmentRequest, ModelShape, RecordingSummary,
+    SessionFacts, SimPhase, SimRequest, SimStatus,
 };
 use crate::copy::{SimulateText, catalog};
 use crate::panel::Panel;
@@ -18,6 +19,17 @@ use crate::panel::Panel;
 fn blank(value: String) -> Option<String> {
     let value = value.trim().to_owned();
     (!value.is_empty()).then_some(value)
+}
+
+fn env_label(item: EnvironmentItem, text: &SimulateText) -> &'static str {
+    match item {
+        EnvironmentItem::Repository => text.env_repository,
+        EnvironmentItem::Virtualenv => text.env_virtualenv,
+        EnvironmentItem::DuckBody => text.env_duck_body,
+        EnvironmentItem::Robotd => text.env_robotd,
+        EnvironmentItem::Params => text.env_params,
+        EnvironmentItem::OnnxRuntime => text.env_ort,
+    }
 }
 
 fn phase_label(phase: SimPhase, text: &SimulateText) -> &'static str {
@@ -43,6 +55,8 @@ pub fn SimulatePanel(
     let (scene, set_scene) = signal(String::new());
     let (ort, set_ort) = signal(String::new());
     let (sim, set_sim) = signal(Option::<SimStatus>::None);
+    let (environment, set_environment) = signal(Vec::<EnvironmentFact>::new());
+    let (checking, set_checking) = signal(false);
     let (busy, set_busy) = signal(false);
     let (error, set_error) = signal(Option::<String>::None);
 
@@ -110,6 +124,27 @@ pub fn SimulatePanel(
                 Ok(status) => set_sim.set(Some(status)),
                 Err(failure) => set_error.set(Some(failure.coded())),
             }
+        });
+    };
+
+    let check_environment = move |_| {
+        if checking.get() {
+            return;
+        }
+        set_error.set(None);
+        set_checking.set(true);
+        let request = EnvironmentRequest {
+            rl_root: rl_root.get(),
+            robotd: robotd.get(),
+            params: params.get(),
+            ort: blank(ort.get()),
+        };
+        spawn_local(async move {
+            match api::environment_check(request).await {
+                Ok(facts) => set_environment.set(facts),
+                Err(failure) => set_error.set(Some(failure.coded())),
+            }
+            set_checking.set(false);
         });
     };
 
@@ -240,6 +275,41 @@ pub fn SimulatePanel(
                             }.into_any()
                         }}
                     </div>
+
+                    <div class="card-head">
+                        <h2>{move || copy.get().environment}</h2>
+                        <button
+                            type="button"
+                            class="ghost"
+                            disabled=move || checking.get()
+                            on:click=check_environment
+                        >
+                            {move || copy.get().check_environment}
+                        </button>
+                    </div>
+                    {move || {
+                        let facts = environment.get();
+                        if facts.is_empty() {
+                            return ().into_any();
+                        }
+                        let text = copy.get();
+                        view! {
+                            <ul class="history">
+                                {facts.into_iter().map(|fact| {
+                                    let state = if fact.ok { text.ready } else { text.missing };
+                                    view! {
+                                        <li class="history-row">
+                                            <div>
+                                                <strong>{env_label(fact.item, &text)}</strong>
+                                                <p class="endpoint">{fact.path}</p>
+                                            </div>
+                                            <span class="chip static" class:online=fact.ok>{state}</span>
+                                        </li>
+                                    }
+                                }).collect_view()}
+                            </ul>
+                        }.into_any()
+                    }}
 
                     {move || error.get().map(|message| view! {
                         <p class="error-banner" role="alert">{message}</p>

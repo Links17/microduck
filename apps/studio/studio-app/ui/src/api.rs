@@ -648,3 +648,61 @@ pub async fn robot_load_policy(request: LoadPolicyRequest) -> Result<LoadOutcome
 pub async fn fetch_policy(request: FetchRequest) -> Result<FetchSummary, UiError> {
     invoke("fetch_policy", FetchArgs { request }).await
 }
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct EnvironmentRequest {
+    pub rl_root: String,
+    pub robotd: String,
+    pub params: String,
+    pub ort: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum EnvironmentItem {
+    Repository,
+    Virtualenv,
+    DuckBody,
+    Robotd,
+    Params,
+    OnnxRuntime,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct EnvironmentFact {
+    pub item: EnvironmentItem,
+    pub path: String,
+    pub ok: bool,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Profile {
+    pub name: String,
+}
+
+#[derive(Serialize)]
+struct EnvironmentArgs {
+    request: EnvironmentRequest,
+}
+
+#[derive(Serialize)]
+struct ProfileSaveArgs {
+    name: String,
+}
+
+pub async fn environment_check(
+    request: EnvironmentRequest,
+) -> Result<Vec<EnvironmentFact>, UiError> {
+    invoke("environment_check", EnvironmentArgs { request }).await
+}
+
+pub async fn profile_get() -> Result<Profile, UiError> {
+    invoke_no_args("profile_get").await
+}
+
+pub async fn profile_save(name: String) -> Result<Profile, UiError> {
+    invoke("profile_save", ProfileSaveArgs { name }).await
+}

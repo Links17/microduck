@@ -11,7 +11,9 @@ use tauri::{AppHandle, Emitter, State};
 use tokio::sync::broadcast;
 use tracing::{debug, warn};
 
+use crate::environment::{self, EnvironmentFact, EnvironmentRequest};
 use crate::models::ModelState;
+use crate::profile::{Profile, ProfileState};
 use crate::recording::{RecorderState, RecordingStarted, RecordingSummary};
 use crate::session::{
     ConnectRequest, FetchRequest, FetchSummary, IntentOutcome, IntentRequest, LoadOutcome,
@@ -265,6 +267,28 @@ pub async fn stop_recording(
     recorder: State<'_, RecorderState>,
 ) -> Result<Option<RecordingSummary>, CommandError> {
     Ok(recorder.stop().await?)
+}
+
+#[tauri::command]
+pub async fn environment_check(
+    request: EnvironmentRequest,
+) -> Result<Vec<EnvironmentFact>, CommandError> {
+    blocking(move || environment::check(&request)).await
+}
+
+#[tauri::command]
+pub async fn profile_get(state: State<'_, ProfileState>) -> Result<Profile, CommandError> {
+    let state = state.inner().clone();
+    blocking(move || state.get()).await
+}
+
+#[tauri::command]
+pub async fn profile_save(
+    state: State<'_, ProfileState>,
+    name: String,
+) -> Result<Profile, CommandError> {
+    let state = state.inner().clone();
+    blocking(move || state.save(&name)).await
 }
 
 #[tauri::command]

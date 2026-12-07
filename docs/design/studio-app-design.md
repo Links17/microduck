@@ -2,8 +2,8 @@
 
 **Status: under construction.** The shell, the Connect path, the runtime
 installer/supervisor, the simulation twin, training orchestration, the model
-library and deployment are live; the updater and remaining polish are still
-placeholders. This page owns the *desktop app's* boundary: what it talks to,
+library, deployment, the local profile and the runtime readiness check are
+live; app auto-update stays out of v1 (see below). This page owns the *desktop app's* boundary: what it talks to,
 what it downloads, and what it deliberately does not do. It is a workspace tool
 like `duckctl` — never cross-built into a release, excluded from
 `default-members`, and still covered by `cargo test --workspace`.
@@ -253,6 +253,20 @@ studio re-reads `robot.policies` and reports `uncertain` when the slot does not
 name the requested file, instead of claiming a deployment that fell back. There
 is no signing scheme: provenance, revision, commit and hash are shown, and the
 person confirms.
+
+## Local profile and environment check
+
+The title bar carries a name kept in `<data>/profile.json` and nothing else: no
+account, no token, no network. Saving an empty name returns the shell to a
+guest. WonderRL's Hiwonder sign-in has no counterpart because the studio does
+not join that service.
+
+The Simulate panel can check the paths a start would use before it starts:
+repository, `.venv`, `duck-body` (executable), `robotd` (executable), the params
+file and `libonnxruntime` (explicit or discovered). Each row is a fact with an
+absolute path and ready/missing, so "the body did not start" has an answer
+before the process exists. The Python runtime itself is still user-provided;
+the installer component work remains post-v1.
 
 ## Packaging
 

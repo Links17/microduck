@@ -1,9 +1,8 @@
 //! The shell: a topbar, a five-item sidebar and the selected panel.
 //!
-//! The Connect panel talks to the Tauri command boundary; the other four are
-//! still placeholders. Adding a real action there means a typed Tauri command
-//! backed by `studio-robot` or `studio-runtime`; no protocol strings belong in
-//! this file.
+//! Each panel is a real view over typed Tauri commands; this file owns only the
+//! layout, the language/theme switches and the local profile. No protocol
+//! strings and no runtime paths belong here.
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -26,10 +25,19 @@ pub fn App() -> impl IntoView {
     let (theme, set_theme) = signal(Theme::default());
     let (session, set_session) = signal(Option::<SessionFacts>::None);
     let (robot_state, set_robot_state) = signal(Option::<RobotStateView>::None);
+    let (profile, set_profile) = signal(api::Profile::default());
+    let (account_open, set_account_open) = signal(false);
+    let (name_edit, set_name_edit) = signal(String::new());
 
     spawn_local(async move {
         if let Ok(current) = api::session().await {
             set_session.set(current);
+        }
+    });
+    spawn_local(async move {
+        if let Ok(loaded) = api::profile_get().await {
+            set_name_edit.set(loaded.name.clone());
+            set_profile.set(loaded);
         }
     });
     spawn_local(async move {
@@ -50,6 +58,20 @@ pub fn App() -> impl IntoView {
         });
     };
     let switch_theme = move |_| set_theme.update(|current| *current = current.toggle());
+    let save_profile = move |_| {
+        let name = name_edit.get();
+        spawn_local(async move {
+            match api::profile_save(name).await {
+                Ok(saved) => {
+                    set_profile.set(saved);
+                    set_account_open.set(false);
+                }
+                Err(failure) => {
+                    leptos::logging::debug_warn!("profile save failed: {}", failure.coded());
+                }
+            }
+        });
+    };
 
     view! {
         <div class="studio" class:dark=move || theme.get() == Theme::Dark>
@@ -63,6 +85,54 @@ pub fn App() -> impl IntoView {
                 </div>
 
                 <div class="topbar-actions">
+                    <div class="account">
+                        <button
+                            type="button"
+                            class="chip account-button"
+                            aria-expanded=move || account_open.get().to_string()
+                            on:click=move |_| set_account_open.update(|open| *open = !*open)
+                        >
+                            <span class="account-initial" aria-hidden="true">
+                                {move || {
+                                    let text = catalog(locale.get());
+                                    let profile = profile.get();
+                                    profile
+                                        .name
+                                        .chars()
+                                        .next()
+                                        .map(|character| character.to_uppercase().to_string())
+                                        .unwrap_or_else(|| text.account.guest.chars().next().unwrap_or('?').to_string())
+                                }}
+                            </span>
+                            <span>
+                                {move || {
+                                    let text = catalog(locale.get());
+                                    let name = profile.get().name;
+                                    if name.is_empty() { text.account.guest.to_owned() } else { name }
+                                }}
+                            </span>
+                        </button>
+                        {move || account_open.get().then(|| {
+                            let text = catalog(locale.get()).account;
+                            view! {
+                                <div class="account-menu" role="dialog" aria-label=text.profile>
+                                    <p class="account-title">{text.profile}</p>
+                                    <label class="field">
+                                        <span>{text.name}</span>
+                                        <input
+                                            type="text"
+                                            prop:value=move || name_edit.get()
+                                            on:input=move |event| set_name_edit.set(event_target_value(&event))
+                                        />
+                                    </label>
+                                    <button type="button" class="primary" on:click=save_profile>
+                                        {text.save}
+                                    </button>
+                                    <p class="note">{text.local_only}</p>
+                                </div>
+                            }
+                        })}
+                    </div>
                     <span class="badge" class:online=move || session.get().is_some()>
                         {move || {
                             let text = catalog(locale.get()).connect;

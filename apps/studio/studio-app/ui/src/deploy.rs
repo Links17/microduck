@@ -62,8 +62,11 @@ pub fn DeployPanel(
             match api::policies().await {
                 Ok(summary) => {
                     if let Some(first) = summary.slots.first()
-                        && (slot.get().is_empty()
-                            || !summary.slots.iter().any(|entry| entry.slot == slot.get()))
+                        && (slot.get_untracked().is_empty()
+                            || !summary
+                                .slots
+                                .iter()
+                                .any(|entry| entry.slot == slot.get_untracked()))
                     {
                         set_slot.set(first.slot.clone());
                     }
@@ -71,7 +74,7 @@ pub fn DeployPanel(
                 }
                 Err(failure) => {
                     set_policies.set(None);
-                    if session.get().is_some() {
+                    if session.get_untracked().is_some() {
                         set_error.set(Some(failure.coded()));
                     }
                 }
@@ -80,7 +83,7 @@ pub fn DeployPanel(
     };
 
     Effect::new(move |_| {
-        if session.get().is_some() {
+        if session.get_untracked().is_some() {
             refresh();
         } else {
             set_policies.set(None);
@@ -279,7 +282,7 @@ pub fn DeployPanel(
                                         disabled=move || {
                                             loading.get()
                                                 || !confirmed.get()
-                                                || slot.get().is_empty()
+                                                || slot.get_untracked().is_empty()
                                                 || path.get().trim().is_empty()
                                         }
                                     >

@@ -8,7 +8,7 @@
 | Design system, light/dark, custom title bar | AOT modules `wonder_palette/theme/controls` | exact |
 | Chinese interface, English toggle | AOT UTF-16 string pool | exact |
 | Product selection (WonderDuck) | `wonder_product*`, asset `products/microduck.png` | exact |
-| Login, register, forgot password, avatar | `auth_*`, `account_*`, `avatar_picker` | out (local profile only) |
+| Login, register, forgot password, avatar | `auth_*`, `account_*`, `avatar_picker`; `src-tauri/src/profile.rs` | approx (local profile name only; Hiwonder accounts out) |
 | Runtime catalog, download, resume, SHA256 | `runtime_catalog/download/managed_runtime/package` | exact |
 | On-demand runtime components | Runtime manifest (`macos-arm64-cpu`, `*-cuda`, …) | exact |
 | Local ONNX simulation | `simulation_*`, embedded viewer script; `studio-runtime/src/sim.rs`, `ui/src/simulate.rs` | approx (orchestrates `duck-body` + `robotd --sim`) |
@@ -28,7 +28,7 @@
 | Official model download, W&B export | AOT strings | out |
 | Deploy to robot | `robot_deployment`, `microduck_backend`; `ui/src/deploy.rs` | approx (HF `publish` + `policy.fetch`; path load for a shared filesystem) |
 | SHA256, provenance confirmation, uncertain result | `robot_deployment` strings; `LoadOutcome::uncertain` | exact (re-reads `robot.policies`) |
-| Auto-update | `updates/*` | out v1 |
+| Auto-update | `updates/*` | out v1 (release machinery stays `daemon-v*`) |
 | In-app robot video | `media.video` | out v1 (open robot console) |
 | Accounts and cloud market | `auth_*`, Hiwonder endpoints | out v1 |
 | Windows | AOT windows runtime package | out v1 |

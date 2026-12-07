@@ -285,7 +285,7 @@ fn require_file(path: &Path, what: &str) -> Result<()> {
 
 /// The wheel's runtime sits under the venv's platform directory, and its name
 /// depends on the platform: `.so.<version>`, `.dylib`, or a plain `.so`.
-fn find_onnx_runtime(root: &Path) -> Option<PathBuf> {
+pub(crate) fn find_onnx_runtime(root: &Path) -> Option<PathBuf> {
     let lib = root.join(".venv/lib");
     for entry in std::fs::read_dir(lib).ok()?.flatten() {
         let capi = entry.path().join("site-packages/onnxruntime/capi");
