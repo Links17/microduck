@@ -178,4 +178,47 @@ mod tests {
     fn a_level_is_a_valid_filter() {
         assert!(build_filter(Some("debug")).is_ok());
     }
+
+    #[test]
+    fn init_writes_a_json_file_and_refuses_a_second_subscriber() {
+        let directory = tempfile::tempdir().unwrap();
+        let guard = init(LoggingConfig {
+            level: Some("info".to_owned()),
+            directory: Some(directory.path().to_path_buf()),
+            json: true,
+            ..LoggingConfig::default()
+        })
+        .unwrap();
+        tracing::info!("studio logging test message");
+        drop(guard);
+
+        let log = std::fs::read_dir(directory.path())
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.path())
+            .find(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("studio.log"))
+            })
+            .expect("a daily log file");
+        let text = std::fs::read_to_string(log).unwrap();
+        assert!(text.contains("studio logging test message"));
+
+        let error = init(LoggingConfig::console())
+            .err()
+            .expect("a second subscriber must be refused");
+        assert_eq!(error.code(), studio_core::ErrorCode::LoggingInit);
+    }
+
+    #[test]
+    fn a_file_in_place_of_the_log_directory_is_an_error() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("not-a-directory");
+        std::fs::write(&path, b"x").unwrap();
+        let error = init(LoggingConfig::file(&path))
+            .err()
+            .expect("a file cannot be a log directory");
+        assert_eq!(error.code(), studio_core::ErrorCode::LoggingInit);
+    }
 }

@@ -10,3 +10,6 @@ studio-core = { path = "../studio-core" }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["env-filter", "json", "time"] }
 tracing-appender = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3"

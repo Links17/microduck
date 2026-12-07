@@ -16,3 +16,6 @@ studio-logging = { path = "../studio-logging" }
 studio-robot = { path = "../studio-robot" }
 tokio = { workspace = true, features = ["full"] }
 tracing = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3"

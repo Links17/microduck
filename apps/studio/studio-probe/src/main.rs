@@ -43,7 +43,10 @@ enum Command {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let args = Args::parse();
+    run(Args::parse()).await
+}
+
+async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     let _guard = studio_logging::init(LoggingConfig {
         level: args.log_level,
         directory: args.log_dir,
@@ -91,4 +94,53 @@ async fn selftest() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(result, json!({"ok": true}));
     info!("rpc client selftest passed");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::UnixListener;
+
+    #[tokio::test]
+    async fn selftest_round_trips_a_call() {
+        super::selftest().await.expect("selftest");
+    }
+
+    #[tokio::test]
+    async fn run_dispatches_a_unix_call() {
+        let directory = tempfile::tempdir().unwrap();
+        let socket = directory.path().join("robot.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (read, mut write) = stream.into_split();
+            let mut reader = BufReader::new(read);
+            let mut line = String::new();
+            reader.read_line(&mut line).await.unwrap();
+            let request: super::Value = serde_json::from_str(line.trim_end()).unwrap();
+            let reply = super::json!({
+                "jsonrpc": "2.0",
+                "id": request["id"].clone(),
+                "result": {"ok": true}
+            });
+            write.write_all(reply.to_string().as_bytes()).await.unwrap();
+            write.write_all(b"\n").await.unwrap();
+            write.shutdown().await.unwrap();
+        });
+
+        super::run(super::Args {
+            log_level: Some("warn".to_owned()),
+            log_dir: None,
+            log_json: false,
+            command: super::Command::Unix {
+                socket,
+                method: "robot.policies".to_owned(),
+                params: "{}".to_owned(),
+                timeout_seconds: 1,
+            },
+        })
+        .await
+        .expect("run unix call");
+        server.await.unwrap();
+    }
 }

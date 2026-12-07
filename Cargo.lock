@@ -7529,6 +7529,7 @@ name = "studio-logging"
 version = "0.12.0"
 dependencies = [
  "studio-core",
+ "tempfile",
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
@@ -7542,6 +7543,7 @@ dependencies = [
  "serde_json",
  "studio-logging",
  "studio-robot",
+ "tempfile",
  "tokio",
  "tracing",
 ]
@@ -7556,6 +7558,7 @@ dependencies = [
  "serde",
  "serde_json",
  "studio-core",
+ "tempfile",
  "tokio",
  "tokio-tungstenite 0.30.0",
  "tracing",

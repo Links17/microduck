@@ -30,3 +30,4 @@ webrtc = { version = "0.14", optional = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["full"] }
+tempfile = "3"

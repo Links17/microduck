@@ -40,4 +40,10 @@ mod tests {
     fn default_is_chinese() {
         assert_eq!(Locale::default(), Locale::Zh);
     }
+
+    #[test]
+    fn tag_is_the_bcp47_form() {
+        assert_eq!(Locale::Zh.tag(), "zh-CN");
+        assert_eq!(Locale::En.tag(), "en");
+    }
 }
