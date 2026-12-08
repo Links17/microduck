@@ -349,6 +349,11 @@ def serve(connection):
         return
     model.vis.global_.offwidth = max(model.vis.global_.offwidth, WIDTH)
     model.vis.global_.offheight = max(model.vis.global_.offheight, HEIGHT)
+    # Every shadow-casting light renders the whole scene into a 4096² shadow
+    # map each frame. The key light's shadow carries the scene; a fill light's
+    # second one costs about as much as the rest of the frame.
+    for light in range(1, model.nlight):
+        model.light_castshadow[light] = 0
     renderer = mujoco.Renderer(model, HEIGHT, WIDTH)
     camera = mujoco.MjvCamera()
     mujoco.mjv_defaultFreeCamera(model, camera)

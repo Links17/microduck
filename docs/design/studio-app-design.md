@@ -170,7 +170,12 @@ The official online feed has no endpoint here, so a machine without WonderRL
 still shows the official rows but cannot run them: a start then needs at least
 one local walking, standing or sit-stand model, and says which base is missing.
 Ground pick and both kicks stay optional; the runtime requires one of the three
-base policies and treats the rest as triggered behaviors. **Checkpoint
+base policies and treats the rest as triggered behaviors. The same discovery
+points the custom-scene field at the runtime's inference scene
+(`…/wonderduck/robot/wonderduck/mujoco/scene_visual.xml`) when it exists, so a
+run opens in the checkered room the official app shows rather than the bare
+training plane `infer_policy.py` falls back to; the user can clear or replace
+the path. **Checkpoint
 simulation** is a single panel over the model library: one `.pt` record is
 resolved, its recorded task selects the policy slot, and the backend exports it
 before the run. Both modes share the collapsible advanced block: repository
@@ -185,7 +190,12 @@ The **policy viewport** runs `infer_policy.py` under
 the terminal input with a JSON-line reader on the child's stdin. Frames travel
 to the app as top-down RGBA8 over a loopback TCP socket the Rust side opens
 before the child starts; the request for each frame is six doubles (orbit,
-pan, zoom, reset). Driving, speed, pause, push, pose, reset and colourway are
+pan, zoom, reset). The Rust side asks for the next frame as soon as the current
+one arrives, so the bridge renders while the app converts and encodes the frame
+it just read. Only the first light casts shadows — each casting light renders
+the whole scene into a 4096² shadow map every frame, and a fill light's second
+shadow costs about as much as the rest of the frame. Driving, speed, pause,
+push, pose, reset and colourway are
 commands on the same channel, including the `g`/`y`/`k`/`l` behavior keys. The
 running screen paints those frames on a canvas under an FPS pill and puts the
 same commands on a grouped key bar (move, actions, disturbance, simulation) with

@@ -66,6 +66,10 @@ pub struct ViewerDefaults {
     pub project: Option<String>,
     #[serde(default)]
     pub models: Vec<Option<String>>,
+    /// The runtime's inference scene: the room the official app shows, not the
+    /// bare training plane `infer_policy.py` falls back to.
+    #[serde(default)]
+    pub scene: Option<String>,
 }
 
 const OFFICIAL_MODELS: [&str; 6] = [
@@ -76,6 +80,9 @@ const OFFICIAL_MODELS: [&str; 6] = [
     "kickL/ball_kick_left.onnx",
     "kickR/ball_kick_right.onnx",
 ];
+
+const INFERENCE_SCENE: &str =
+    "src/mjlab_microduck/wonderduck/robot/wonderduck/mujoco/scene_visual.xml";
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -451,9 +458,16 @@ fn discover(config: &Path) -> ViewerDefaults {
             path.is_file().then(|| path.to_string_lossy().into_owned())
         })
         .collect();
+    let project = newest_project(&config.join("runtimes"));
+    let scene = project
+        .as_deref()
+        .map(|project| Path::new(project).join(INFERENCE_SCENE))
+        .filter(|scene| scene.is_file())
+        .map(|scene| scene.to_string_lossy().into_owned());
     ViewerDefaults {
-        project: newest_project(&config.join("runtimes")),
+        project,
         models,
+        scene,
     }
 }
 
@@ -708,23 +722,29 @@ fn spawn_frames(viewer: Arc<Viewer>, listener: TcpListener, sink: FrameSink) {
     });
 }
 
+/// Ask the viewer for the next frame with the camera motion collected since
+/// the previous request.
+fn request_frame(viewer: &Viewer, stream: &mut TcpStream) -> std::io::Result<()> {
+    let camera = {
+        let mut camera = viewer
+            .camera
+            .lock()
+            .map_err(|_| std::io::Error::other("the camera lock is poisoned"))?;
+        let snapshot = *camera;
+        *camera = CameraInput::default();
+        snapshot
+    };
+    write_request(stream, camera)
+}
+
 fn read_frames(viewer: Arc<Viewer>, mut stream: TcpStream, sink: FrameSink) {
     let mut header = [0_u8; 16];
+    if let Err(error) = request_frame(&viewer, &mut stream) {
+        note_end(&viewer, format!("sending a camera request: {error}"));
+        return;
+    }
     loop {
         if viewer.stop.load(Ordering::SeqCst) {
-            return;
-        }
-        let camera = {
-            let mut camera = match viewer.camera.lock() {
-                Ok(camera) => camera,
-                Err(_) => return,
-            };
-            let snapshot = *camera;
-            *camera = CameraInput::default();
-            snapshot
-        };
-        if let Err(error) = write_request(&mut stream, camera) {
-            note_end(&viewer, format!("sending a camera request: {error}"));
             return;
         }
         if let Err(error) = read_exact(&mut stream, &mut header) {
@@ -744,6 +764,12 @@ fn read_frames(viewer: Arc<Viewer>, mut stream: TcpStream, sink: FrameSink) {
         let mut rgba = vec![0_u8; width as usize * height as usize * 4];
         if let Err(error) = read_exact(&mut stream, &mut rgba) {
             note_end(&viewer, format!("reading a frame: {error}"));
+            return;
+        }
+        // Queue the next frame before encoding this one: the viewer renders it
+        // while this thread encodes and emits the current frame.
+        if let Err(error) = request_frame(&viewer, &mut stream) {
+            note_end(&viewer, format!("sending a camera request: {error}"));
             return;
         }
         if let Ok(mut slot) = viewer.time.lock() {
@@ -1177,14 +1203,21 @@ mod tests {
         let project = config.join("runtimes/wonderduck-abc/project");
         std::fs::create_dir_all(project.join("scripts")).unwrap();
         std::fs::create_dir_all(project.join(".venv/bin")).unwrap();
+        std::fs::create_dir_all(project.join(INFERENCE_SCENE).parent().unwrap()).unwrap();
         std::fs::write(project.join("scripts/infer_policy.py"), b"# fake\n").unwrap();
         std::fs::write(project.join(".venv/bin/python"), b"# fake\n").unwrap();
+        std::fs::write(project.join(INFERENCE_SCENE), b"<mujoco/>").unwrap();
 
         let found = discover(config);
         assert_eq!(found.models.len(), 6);
         assert!(found.models.iter().all(Option::is_some));
         let expected = project.to_string_lossy().into_owned();
         assert_eq!(found.project.as_deref(), Some(expected.as_str()));
+        let scene = project.join(INFERENCE_SCENE);
+        assert_eq!(
+            found.scene.as_deref(),
+            Some(scene.to_string_lossy().as_ref())
+        );
     }
 
     #[test]
@@ -1194,6 +1227,7 @@ mod tests {
         assert_eq!(found.models.len(), 6);
         assert!(found.models.iter().all(Option::is_none));
         assert_eq!(found.project, None);
+        assert_eq!(found.scene, None);
     }
 
     #[cfg(unix)]
