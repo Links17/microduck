@@ -205,6 +205,10 @@ The wasm bundle is built with Trunk from `studio-app/`:
 trunk build --release
 ```
 
+For day-to-day work, `make -C apps/studio dev` starts Trunk on 1420 and the
+debug `studio-app` binary together and needs no Tauri CLI; closing the window
+or Ctrl-C stops both.
+
 The macOS `.app` is built by the Tauri CLI (2.11) from `studio-app/`; it runs
 `trunk build --release` first and writes
 `target/release/bundle/macos/Microduck Studio.app`:
