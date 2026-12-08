@@ -664,8 +664,9 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
                 command: command.to_owned(),
                 args,
             };
-            if let Err(failure) = api::viewer_input(input).await {
-                set_error.set(Some(failure.coded()));
+            match api::viewer_input(input).await {
+                Ok(()) => set_error.set(None),
+                Err(failure) => set_error.set(Some(failure.coded())),
             }
         });
     };
@@ -922,8 +923,16 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
         });
     };
 
+    let typing = |event: &web_sys::KeyboardEvent| {
+        event
+            .target()
+            .and_then(|target| target.dyn_into::<web_sys::HtmlElement>().ok())
+            .is_some_and(|element| {
+                matches!(element.tag_name().as_str(), "INPUT" | "TEXTAREA" | "SELECT")
+            })
+    };
     let key_down = move |event: web_sys::KeyboardEvent| {
-        if event.repeat() {
+        if event.repeat() || facts.get_untracked().is_none() || typing(&event) {
             return;
         }
         match event.key().as_str() {
@@ -956,6 +965,9 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
         event.prevent_default();
     };
     let key_up = move |event: web_sys::KeyboardEvent| {
+        if facts.get_untracked().is_none() || typing(&event) {
+            return;
+        }
         match event.key().as_str() {
             "w" | "W" | "s" | "S" | "a" | "A" | "d" | "D" | "x" | "X" => {
                 drive(0.0, 0.0, 0.0);
@@ -964,6 +976,15 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
         }
         event.prevent_default();
     };
+
+    let key_down_handle =
+        leptos::leptos_dom::helpers::window_event_listener(leptos::ev::keydown, key_down);
+    let key_up_handle =
+        leptos::leptos_dom::helpers::window_event_listener(leptos::ev::keyup, key_up);
+    on_cleanup(move || {
+        key_down_handle.remove();
+        key_up_handle.remove();
+    });
 
     let logs = Memo::new(move |_| {
         if done.get() {
@@ -1020,8 +1041,6 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
                         class="run-view"
                         tabindex="0"
                         node_ref=run_root
-                        on:keydown=key_down
-                        on:keyup=key_up
                     >
                         <div class="viewport-card">
                             <canvas
@@ -1044,6 +1063,10 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
                             })}
                             <span class="fps">{format!("{:.1} FPS", fps.get())}</span>
                         </div>
+
+                        {move || error.get().map(|message| view! {
+                            <p class="error-banner" role="alert">{message}</p>
+                        })}
 
                         <div class="controls-bar">
                             <div class="ctl-group">

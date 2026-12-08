@@ -694,20 +694,20 @@ pub async fn viewer_status() -> Result<ViewerStatus, UiError> {
 
 #[derive(Serialize)]
 struct CameraArgs {
-    input: CameraInput,
+    request: CameraInput,
 }
 
 pub async fn viewer_camera(input: CameraInput) -> Result<(), UiError> {
-    invoke("viewer_camera", CameraArgs { input }).await
+    invoke("viewer_camera", CameraArgs { request: input }).await
 }
 
 #[derive(Serialize)]
 struct ViewerInputArgs {
-    input: ViewerInput,
+    request: ViewerInput,
 }
 
 pub async fn viewer_input(input: ViewerInput) -> Result<(), UiError> {
-    invoke("viewer_input", ViewerInputArgs { input }).await
+    invoke("viewer_input", ViewerInputArgs { request: input }).await
 }
 
 pub async fn listen_frames<F>(on_frame: F) -> Result<(), UiError>
