@@ -43,7 +43,9 @@ async function run() {
         }
         if(command==="model_project_tasks") return args.project==="/custom/runtime/project" ? ["Walk","Mjlab-Velocity-Flat-Wonderduck"] : [];
         if(command==="model_path") return model.source;
-        if(command==="viewer_defaults") return {project:"/project"};
+        if(command==="viewer_defaults") return {project:"/project",models:[null,"/official/standing.onnx",null,null,null,null]};
+        if(command==="models_resolve") return args.ids.map(id=>({kind:"onnx",path:"/library/"+id+".onnx"}));
+        if(command==="viewer_start") window.startedRequest=args.request;
         return [];
       }}};
     });
@@ -115,6 +117,10 @@ async function run() {
     await dialog.locator(".modal-close").waitFor();
     assert.match(await dialog.innerText(), /publish|发布/i);
     await dialog.locator(".modal-close").click();
+    await rows.last().click();
+    await detail.locator(".form-actions button.primary").click();
+    await page.waitForFunction(()=>window.startedRequest?.slots.walking?.path==="/library/two.onnx");
+    assert.equal(await page.evaluate(()=>window.startedRequest.slots.standing ?? null), null);
     console.log("Model record, source file details, rename and removal dialog passed.");
   } finally { if(browser) await browser.close(); server.close(); }
 }

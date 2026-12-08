@@ -449,6 +449,10 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
             .as_ref()
             .and_then(|m| m.task.clone().map(|task| (m.id.clone(), task))),
     );
+    let auto_start = initial.as_ref().is_some_and(|m| m.kind == ModelKind::Onnx);
+    let standalone = initial
+        .as_ref()
+        .is_some_and(|m| m.kind == ModelKind::Onnx && m.slot.is_none() && m.task.is_none());
     if let Some(model) = initial {
         match model.kind {
             ModelKind::Checkpoint => {
@@ -509,27 +513,6 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
         if let Ok(list) = api::models_list(None).await {
             set_models.set(list);
         }
-    });
-
-    spawn_local(async move {
-        let Ok(found) = api::viewer_defaults().await else {
-            return;
-        };
-        if let Some(project) = found.project {
-            set_rl_root.update(|root| {
-                if root.trim().is_empty() {
-                    *root = project;
-                }
-            });
-        }
-        if let Some(default_scene) = found.scene {
-            set_scene.update(|value| {
-                if value.trim().is_empty() {
-                    *value = default_scene;
-                }
-            });
-        }
-        set_official.set(found.models);
     });
 
     {
@@ -686,7 +669,7 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
         set_menu.set(None);
     };
 
-    let start = move |_| {
+    let start = move |standalone: bool| {
         if busy.get() {
             return;
         }
@@ -710,7 +693,11 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
             .enumerate()
             .filter_map(|(index, id)| id.clone().map(|id| (index, id)))
             .collect();
-        let official = official.get_untracked();
+        let official = if standalone {
+            vec![None; Slot::ALL.len()]
+        } else {
+            official.get_untracked()
+        };
         if checkpoint_id.is_none() && !has_base(&onnx, &official) {
             set_error.set(Some(text.start_needs_base.to_owned()));
             return;
@@ -771,6 +758,34 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
             set_busy.set(false);
         });
     };
+
+    spawn_local(async move {
+        let found = match api::viewer_defaults().await {
+            Ok(found) => found,
+            Err(failure) => {
+                set_error.set(Some(failure.coded()));
+                return;
+            }
+        };
+        if let Some(project) = found.project {
+            set_rl_root.update(|root| {
+                if root.trim().is_empty() {
+                    *root = project;
+                }
+            });
+        }
+        if let Some(default_scene) = found.scene {
+            set_scene.update(|value| {
+                if value.trim().is_empty() {
+                    *value = default_scene;
+                }
+            });
+        }
+        set_official.set(found.models);
+        if auto_start {
+            start(standalone);
+        }
+    });
 
     let end = move |_| {
         if ending.get() || busy.get() {
@@ -1715,7 +1730,7 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
                                     type="button"
                                     class="primary"
                                     disabled=move || busy.get() || (mode.get() == Mode::Checkpoint && checkpoint.get().is_none())
-                                    on:click=start
+                                    on:click=move |_| start(false)
                                 >
                                     {glyph("M8 5.5v13l10.5-6.5Z")}
                                     {move || if busy.get() { text.starting_viewer } else { text.start_viewer }}
