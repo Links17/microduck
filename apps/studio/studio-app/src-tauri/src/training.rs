@@ -266,6 +266,17 @@ impl TrainingState {
         })
     }
 
+    pub fn checkpoint(&self, id: &str, iteration: u32) -> Result<(PathBuf, String)> {
+        identifier(id)?;
+        let record = read_record(&self.record_path(id))?;
+        let path = studio_runtime::training::local_checkpoint(
+            &record.target,
+            &record.run_name,
+            iteration,
+        )?;
+        Ok((path, record.task))
+    }
+
     fn lock(&self) -> Result<std::sync::MutexGuard<'_, Option<Running>>> {
         self.running
             .lock()
@@ -484,6 +495,19 @@ sleep 30
         let details = state.job(&stopped.record.id).unwrap();
         assert_eq!(details.progress.mean_reward, Some(1.5));
         assert_eq!(details.record.task, "Mjlab-Velocity-Flat-MicroDuck");
+        let run = directory
+            .path()
+            .join("logs/rsl_rl/studio")
+            .join(format!("date_{}", details.record.run_name));
+        std::fs::create_dir_all(&run).unwrap();
+        std::fs::write(run.join("model_1.pt"), b"checkpoint").unwrap();
+        let (path, task) = state.checkpoint(&stopped.record.id, 1).unwrap();
+        let models = crate::models::ModelState::with_root(directory.path().join("models"));
+        let record = models.import_checkpoint(&path, task.clone()).unwrap();
+        let resolved = models.resolve(&record.id).unwrap();
+        assert_eq!(resolved.task.as_deref(), Some(details.record.task.as_str()));
+        assert_eq!(std::fs::read(resolved.path).unwrap(), b"checkpoint");
+        assert_eq!(models.import_checkpoint(&path, task).unwrap().id, record.id);
     }
 
     #[cfg(unix)]

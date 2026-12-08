@@ -171,7 +171,12 @@ impl Library {
         };
         let sha256 = sha256_file(path)?;
         let id = sha256[..16].to_owned();
-        if let Ok(existing) = self.get(&id) {
+        if let Ok(mut existing) = self.get(&id) {
+            if existing.kind == ModelKind::Checkpoint && existing.task.is_none() && task.is_some() {
+                existing.task = task;
+                existing.source = existing.source.or(source);
+                self.persist(&existing)?;
+            }
             return Ok(existing);
         }
         std::fs::create_dir_all(&self.root).map_err(|error| {
@@ -694,6 +699,36 @@ mod tests {
         assert_eq!(first.id, again.id);
         assert_eq!(again.origin, ModelOrigin::Imported);
         assert_eq!(library.list().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_training_import_attaches_a_missing_task_to_an_existing_checkpoint() {
+        let (directory, library) = library();
+        let checkpoint = directory.path().join("model_3.pt");
+        std::fs::write(&checkpoint, b"weights").unwrap();
+        let original = library.import(&checkpoint).unwrap();
+        let record = library
+            .import_as(
+                &checkpoint,
+                ModelOrigin::Imported,
+                Some("training path".into()),
+                Some("task-A".into()),
+            )
+            .unwrap();
+        assert_eq!(record.id, original.id);
+        assert_eq!(
+            library.get(&record.id).unwrap().task.as_deref(),
+            Some("task-A")
+        );
+        let retried = library
+            .import_as(
+                &checkpoint,
+                ModelOrigin::Imported,
+                None,
+                Some("task-B".into()),
+            )
+            .unwrap();
+        assert_eq!(retried.task, record.task);
     }
 
     #[test]

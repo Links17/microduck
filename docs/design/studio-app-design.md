@@ -280,7 +280,9 @@ at a time. History is one JSON record per job under the platform data directory
 start and again at stop; a record still marked running when this process does not
 own it is shown as interrupted. Checkpoints are the `model_<iteration>.pt` files
 in the newest run directory; over SSH that scan is an explicit request, not part
-of the one-second poll.
+of the one-second poll. In a local run, the live and history views can import
+a listed checkpoint into the model library. The shell resolves its iteration
+against the saved job and passes the task and source path to the library.
 
 ## Models and deployment
 
@@ -290,6 +292,9 @@ bytes twice returns the same record and the hash the UI shows is the hash of the
 file on disk. An ONNX import passes the static gate before it is accepted; a
 `.pt` checkpoint is stored without a contract, because a torch file cannot be
 checked in Rust and the truth arrives when it is exported.
+
+A local export with an empty checkpoint path uses the selected checkpoint's
+stored library copy. An explicit path selects the input on the chosen target.
 
 Export runs the repository's own script:
 

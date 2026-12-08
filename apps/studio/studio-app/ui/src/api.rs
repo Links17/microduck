@@ -613,6 +613,18 @@ pub async fn models_list(query: Option<String>) -> Result<Vec<ModelRecord>, UiEr
     invoke("models_list", ModelsListArgs { query }).await
 }
 
+pub async fn training_import_checkpoint(
+    id: String,
+    iteration: u32,
+) -> Result<ModelRecord, UiError> {
+    #[derive(Serialize)]
+    struct Args {
+        id: String,
+        iteration: u32,
+    }
+    invoke("training_import_checkpoint", Args { id, iteration }).await
+}
+
 pub async fn model_import(path: String) -> Result<ModelRecord, UiError> {
     invoke("model_import", ModelPathArgs { path }).await
 }

@@ -316,11 +316,34 @@ pub fn list_checkpoints(target: &TrainingTarget, run_name: &str) -> Result<Vec<u
         .collect())
 }
 
+/// Resolve a listed local iteration using the same run and filename rules as discovery.
+pub fn local_checkpoint(
+    target: &TrainingTarget,
+    run_name: &str,
+    iteration: u32,
+) -> Result<PathBuf> {
+    if !matches!(target, TrainingTarget::Local { .. }) {
+        return Err(job_error("checkpoint import requires a local training run"));
+    }
+    let run = newest_run(Path::new(&runs_root(target)), run_name)
+        .ok_or_else(|| job_error("training run directory not found"))?;
+    let mut matches = entries_of(&run)
+        .into_iter()
+        .filter(|name| checkpoint_iteration(name) == Some(iteration));
+    let file = matches
+        .next()
+        .ok_or_else(|| job_error("checkpoint no longer exists"))?;
+    if matches.next().is_some() {
+        return Err(job_error("multiple checkpoint files have this iteration"));
+    }
+    Ok(run.join(file))
+}
+
 fn newest_run(root: &Path, run_name: &str) -> Option<PathBuf> {
     let entries = std::fs::read_dir(root)
         .ok()?
         .map_while(std::result::Result::ok)
-        .filter(|entry| entry.path().is_dir())
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
         .collect::<Vec<_>>();
     let name = newest_run_named(&entries, run_name)?;
@@ -344,7 +367,7 @@ fn entries_of(directory: &Path) -> Vec<String> {
         .map(|entries| {
             entries
                 .map_while(std::result::Result::ok)
-                .filter(|entry| entry.path().is_file())
+                .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
                 .map(|entry| entry.file_name().to_string_lossy().into_owned())
                 .collect()
         })
@@ -373,11 +396,12 @@ fn ssh_listing(host: &str, directory: &str) -> Result<Vec<String>> {
 
 /// `model_25.pt` -> `25`; anything else is not a checkpoint.
 fn checkpoint_iteration(entry: &str) -> Option<u32> {
-    entry
-        .strip_prefix("model_")?
-        .strip_suffix(".pt")?
-        .parse()
-        .ok()
+    let number = entry.strip_prefix("model_")?.strip_suffix(".pt")?;
+    number
+        .bytes()
+        .all(|digit| digit.is_ascii_digit())
+        .then(|| number.parse().ok())
+        .flatten()
 }
 
 /// One supervised training run.
@@ -842,9 +866,17 @@ Mean reward: 3.5";
             uv: "uv".to_owned(),
             root: directory.path().to_string_lossy().into_owned(),
         };
+        std::fs::write(newer.join("model_+12.pt"), b"x").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(newer.join("model_25.pt"), newer.join("model_42.pt")).unwrap();
         let mut checkpoints = list_checkpoints(&target, "studio-job-1").unwrap();
         checkpoints.sort_unstable();
         assert_eq!(checkpoints, [25, 100]);
+        assert_eq!(
+            local_checkpoint(&target, "studio-job-1", 25).unwrap(),
+            newer.join("model_25.pt")
+        );
+        assert!(local_checkpoint(&target, "studio-job-1", 42).is_err());
         assert_eq!(
             list_checkpoints(&target, "absent").unwrap(),
             Vec::<u32>::new()

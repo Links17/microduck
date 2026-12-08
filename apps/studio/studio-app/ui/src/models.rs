@@ -137,7 +137,7 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>) -> impl IntoView {
         set_name_edit.set(record.name.clone());
         set_armed.set(false);
         set_task.set(record.task.clone().unwrap_or_default());
-        set_checkpoint.set(record.source.clone().unwrap_or_default());
+        set_checkpoint.set(String::new());
         set_selected.set(Some(record));
     };
 
@@ -207,13 +207,29 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>) -> impl IntoView {
         }
         set_error.set(None);
         set_exporting.set(true);
-        let request = ExportRequest {
+        let picked = selected
+            .get()
+            .filter(|model| model.kind == ModelKind::Checkpoint);
+        let mut request = ExportRequest {
             target: target_of(remote.get(), &uv.get(), &root.get(), &host.get()),
             task: task.get(),
             checkpoint: checkpoint.get(),
             motion_file: blank(motion_file.get()),
         };
         spawn_local(async move {
+            if request.checkpoint.trim().is_empty()
+                && matches!(request.target, TrainingTarget::Local { .. })
+                && let Some(model) = picked
+            {
+                match api::model_path(model.id).await {
+                    Ok(path) => request.checkpoint = path,
+                    Err(error) => {
+                        set_error.set(Some(error.coded()));
+                        set_exporting.set(false);
+                        return;
+                    }
+                }
+            }
             match api::model_export(request).await {
                 Ok(record) => {
                     if let Ok(list) = api::models_list(None).await {
