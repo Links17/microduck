@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use studio_core::{Error, ErrorCode, Result};
-use tracing::{info, warn};
+use tracing::info;
 
 use crate::workspace;
 
@@ -66,6 +66,10 @@ pub struct ViewerDefaults {
     pub project: Option<String>,
     #[serde(default)]
     pub models: Vec<Option<String>>,
+    /// The runtime's inference scene: the room the official app shows, not the
+    /// bare training plane `infer_policy.py` falls back to.
+    #[serde(default)]
+    pub scene: Option<String>,
 }
 
 const OFFICIAL_MODELS: [&str; 6] = [
@@ -76,6 +80,11 @@ const OFFICIAL_MODELS: [&str; 6] = [
     "kickL/ball_kick_left.onnx",
     "kickR/ball_kick_right.onnx",
 ];
+
+/// The runtime's apartment scene. It wraps the lightweight deployment robot
+/// (about 215k vertices, against 2.64M in the training export), so a run
+/// opens in a room at a viewable frame rate instead of the bare training plane.
+const INFERENCE_SCENE: &str = "src/mjlab_microduck/robot/microduck/scene_apartment.xml";
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -451,9 +460,16 @@ fn discover(config: &Path) -> ViewerDefaults {
             path.is_file().then(|| path.to_string_lossy().into_owned())
         })
         .collect();
+    let project = newest_project(&config.join("runtimes"));
+    let scene = project
+        .as_deref()
+        .map(|project| Path::new(project).join(INFERENCE_SCENE))
+        .filter(|scene| scene.is_file())
+        .map(|scene| scene.to_string_lossy().into_owned());
     ViewerDefaults {
-        project: newest_project(&config.join("runtimes")),
+        project,
         models,
+        scene,
     }
 }
 
@@ -708,23 +724,32 @@ fn spawn_frames(viewer: Arc<Viewer>, listener: TcpListener, sink: FrameSink) {
     });
 }
 
+/// Ask the viewer for the next frame with the camera motion collected since
+/// the previous request.
+fn request_frame(viewer: &Viewer, stream: &mut TcpStream) -> std::io::Result<()> {
+    let camera = {
+        let mut camera = viewer
+            .camera
+            .lock()
+            .map_err(|_| std::io::Error::other("the camera lock is poisoned"))?;
+        let snapshot = *camera;
+        *camera = CameraInput::default();
+        snapshot
+    };
+    write_request(stream, camera)
+}
+
+const FRAME_HEADER: usize = 20;
+const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
+
 fn read_frames(viewer: Arc<Viewer>, mut stream: TcpStream, sink: FrameSink) {
-    let mut header = [0_u8; 16];
+    let mut header = [0_u8; FRAME_HEADER];
+    if let Err(error) = request_frame(&viewer, &mut stream) {
+        note_end(&viewer, format!("sending a camera request: {error}"));
+        return;
+    }
     loop {
         if viewer.stop.load(Ordering::SeqCst) {
-            return;
-        }
-        let camera = {
-            let mut camera = match viewer.camera.lock() {
-                Ok(camera) => camera,
-                Err(_) => return,
-            };
-            let snapshot = *camera;
-            *camera = CameraInput::default();
-            snapshot
-        };
-        if let Err(error) = write_request(&mut stream, camera) {
-            note_end(&viewer, format!("sending a camera request: {error}"));
             return;
         }
         if let Err(error) = read_exact(&mut stream, &mut header) {
@@ -734,6 +759,7 @@ fn read_frames(viewer: Arc<Viewer>, mut stream: TcpStream, sink: FrameSink) {
         let width = u32::from_le_bytes(header[0..4].try_into().unwrap());
         let height = u32::from_le_bytes(header[4..8].try_into().unwrap());
         let time = f64::from_le_bytes(header[8..16].try_into().unwrap());
+        let length = u32::from_le_bytes(header[16..20].try_into().unwrap()) as usize;
         if width == 0 || height == 0 || width > MAX_FRAME_SIDE || height > MAX_FRAME_SIDE {
             note_end(
                 &viewer,
@@ -741,25 +767,34 @@ fn read_frames(viewer: Arc<Viewer>, mut stream: TcpStream, sink: FrameSink) {
             );
             return;
         }
-        let mut rgba = vec![0_u8; width as usize * height as usize * 4];
-        if let Err(error) = read_exact(&mut stream, &mut rgba) {
+        if length == 0 || length > MAX_FRAME_BYTES {
+            note_end(
+                &viewer,
+                format!("the simulation sent a {length} byte frame"),
+            );
+            return;
+        }
+        let mut jpeg = vec![0_u8; length];
+        if let Err(error) = read_exact(&mut stream, &mut jpeg) {
             note_end(&viewer, format!("reading a frame: {error}"));
+            return;
+        }
+        // Queue the next frame before handing this one to the UI: the viewer
+        // renders it while this thread converts and emits the current frame.
+        if let Err(error) = request_frame(&viewer, &mut stream) {
+            note_end(&viewer, format!("sending a camera request: {error}"));
             return;
         }
         if let Ok(mut slot) = viewer.time.lock() {
             *slot = time;
         }
-        let Some(jpeg) = encode_jpeg(&rgba, width, height) else {
-            warn!("skipping a frame that could not be encoded");
-            continue;
-        };
         let seq = viewer.seq.fetch_add(1, Ordering::SeqCst) + 1;
         sink(FramePayload {
             seq,
             width,
             height,
             time,
-            jpeg,
+            jpeg: base64::engine::general_purpose::STANDARD.encode(jpeg),
         });
     }
 }
@@ -821,19 +856,6 @@ fn write_request(stream: &mut TcpStream, camera: CameraInput) -> std::io::Result
         request[index * 8..index * 8 + 8].copy_from_slice(&value.to_le_bytes());
     }
     stream.write_all(&request)
-}
-
-fn encode_jpeg(rgba: &[u8], width: u32, height: u32) -> Option<String> {
-    let mut rgb = Vec::with_capacity(width as usize * height as usize * 3);
-    for pixel in rgba.chunks_exact(4) {
-        rgb.extend_from_slice(&pixel[..3]);
-    }
-    let mut jpeg = Vec::new();
-    let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 78);
-    encoder
-        .encode(&rgb, width, height, image::ExtendedColorType::Rgb8)
-        .ok()?;
-    Some(base64::engine::general_purpose::STANDARD.encode(jpeg))
 }
 
 fn command_line(input: &ViewerInput) -> Result<String> {
@@ -1177,14 +1199,21 @@ mod tests {
         let project = config.join("runtimes/wonderduck-abc/project");
         std::fs::create_dir_all(project.join("scripts")).unwrap();
         std::fs::create_dir_all(project.join(".venv/bin")).unwrap();
+        std::fs::create_dir_all(project.join(INFERENCE_SCENE).parent().unwrap()).unwrap();
         std::fs::write(project.join("scripts/infer_policy.py"), b"# fake\n").unwrap();
         std::fs::write(project.join(".venv/bin/python"), b"# fake\n").unwrap();
+        std::fs::write(project.join(INFERENCE_SCENE), b"<mujoco/>").unwrap();
 
         let found = discover(config);
         assert_eq!(found.models.len(), 6);
         assert!(found.models.iter().all(Option::is_some));
         let expected = project.to_string_lossy().into_owned();
         assert_eq!(found.project.as_deref(), Some(expected.as_str()));
+        let scene = project.join(INFERENCE_SCENE);
+        assert_eq!(
+            found.scene.as_deref(),
+            Some(scene.to_string_lossy().as_ref())
+        );
     }
 
     #[test]
@@ -1194,6 +1223,7 @@ mod tests {
         assert_eq!(found.models.len(), 6);
         assert!(found.models.iter().all(Option::is_none));
         assert_eq!(found.project, None);
+        assert_eq!(found.scene, None);
     }
 
     #[cfg(unix)]
@@ -1397,8 +1427,8 @@ with socket.create_connection(("127.0.0.1", port), timeout=5) as connection:
     connection.settimeout(5)
     for index in range(3):
         connection.recv(48)
-        frame = bytes([255, 0, 0, 255]) * 4
-        connection.sendall(struct.pack("<IId", 2, 2, float(index)))
+        frame = b"fake-jpeg"
+        connection.sendall(struct.pack("<IIdI", 2, 2, float(index), len(frame)))
         connection.sendall(frame)
         time.sleep(0.01)
 "#;
@@ -1428,8 +1458,7 @@ with socket.create_connection(("127.0.0.1", port), timeout=5) as connection:
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(&frames[0].jpeg)
             .unwrap();
-        let image = image::load_from_memory(&bytes).unwrap();
-        assert_eq!(image.width(), 2);
+        assert_eq!(bytes, b"fake-jpeg");
         drop(frames);
         state.stop().unwrap();
         assert!(!state.status().unwrap().running);

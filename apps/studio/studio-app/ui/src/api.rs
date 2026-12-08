@@ -222,6 +222,7 @@ pub struct ViewerStatus {
 pub struct ViewerDefaults {
     pub project: Option<String>,
     pub models: Vec<Option<String>>,
+    pub scene: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq)]

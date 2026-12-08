@@ -516,9 +516,11 @@ wait_for_socket() {
 # they stop arriving, which is what makes a dropped connection stop the robot rather than run it
 # into a wall.
 drive() {
-    [ -S "$SOCK" ] || die "no duck. \`scripts/duck-sim\` first."
-    say "walking forward for 8 s"
-    python3 - "$SOCK" "${1:-0.15}" "${2:-0.0}" <<'PY'
+    name="${WHO:-$(duck_name 0)}"
+    sock="$STATE/$name.sock"
+    [ -S "$sock" ] || die "no duck. \`scripts/duck-sim\` first."
+    say "walking $name forward for 8 s"
+    python3 - "$sock" "${1:-0.15}" "${2:-0.0}" <<'PY'
 import json, socket, sys, time
 sock, vx, vyaw = sys.argv[1], float(sys.argv[2]), float(sys.argv[3])
 s = socket.socket(socket.AF_UNIX); s.connect(sock)

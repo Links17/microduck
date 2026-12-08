@@ -539,6 +539,13 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
                 }
             });
         }
+        if let Some(default_scene) = found.scene {
+            set_scene.update(|value| {
+                if value.trim().is_empty() {
+                    *value = default_scene;
+                }
+            });
+        }
         set_official.set(found.models);
     });
 
