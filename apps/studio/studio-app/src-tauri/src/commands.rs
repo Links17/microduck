@@ -764,3 +764,8 @@ pub async fn deployment_apply(
         .apply(key, Path::new(&path), hash.as_deref())
         .await?)
 }
+
+#[tauri::command]
+pub async fn nearby_robots() -> Result<Vec<studio_robot::discovery::NearbyRobot>, CommandError> {
+    Ok(studio_robot::discovery::scan().await?)
+}

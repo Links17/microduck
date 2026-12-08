@@ -287,7 +287,7 @@ pub fn App() -> impl IntoView {
                                     <ModelsPanel locale=locale set_panel=set_panel />
                                 }.into_any(),
                                 Panel::Deploy => view! {
-                                    <DeploymentPanel session=session locale=locale set_panel=set_panel />
+                                    <DeploymentPanel session=session locale=locale set_panel=set_panel open_connect=set_connect_open />
                                 }.into_any(),
                             }}
                         </main>

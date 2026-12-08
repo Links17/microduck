@@ -250,6 +250,23 @@ pub fn ConnectPanel(
         });
     });
 
+    let nearby = RwSignal::new(None::<Vec<crate::api::NearbyRobot>>);
+    let scanning = RwSignal::new(false);
+    let scan = move |_| {
+        if scanning.get_untracked() {
+            return;
+        }
+        scanning.set(true);
+        nearby.set(None);
+        set_error.set(None);
+        spawn_local(async move {
+            match crate::api::nearby_robots().await{
+                Ok(robots)=>nearby.set(Some(robots)),
+                Err(e)=>set_error.set(Some(format!("{} · {}",locale.get().pick("检查系统设置中的蓝牙及 Studio 的蓝牙权限，或手动输入 IP","Check Bluetooth and Studio’s Bluetooth permission, or enter the IP manually"),e.coded())))
+            }
+            scanning.set(false);
+        });
+    };
     let submit = move |event: leptos::ev::SubmitEvent| {
         event.prevent_default();
         if busy.get() || session.get().is_some() {
@@ -357,7 +374,7 @@ pub fn ConnectPanel(
     };
 
     view! {
-        <section class="panel">
+        <section class="panel robot-connect" class:discovering=move||session.get().is_none()>
             <div class="panel-head">
                 <span class="kicker">{Panel::Connect.number()}</span>
                 <h1>{move || sheet.get().title}</h1>
@@ -366,6 +383,25 @@ pub fn ConnectPanel(
 
             <div class="connect-grid">
                 <form class="card connect-form" on:submit=submit>
+                    {move || (session.get().is_none() && kind.get()==TransportKind::Lan).then(||view!{
+                        <div class="nearby-robots" aria-live="polite">
+                        <button type="button" class="primary" disabled=move ||scanning.get()||busy.get() on:click=scan>{move ||if scanning.get(){locale.get().pick("正在查找附近的 Microduck…","Finding nearby Microducks…")}else{locale.get().pick("查找附近的 Microduck","Find nearby Microducks")}}</button>
+                        <p class="note">{move||locale.get().pick("打开机器人电源，让 Mac 与它连接同一 Wi-Fi。","Power on the robot and connect your Mac to the same Wi-Fi.")}</p>
+                        {move||nearby.get().map(|robots|if robots.is_empty(){view!{<p role="status">{locale.get().pick("未发现机器人。请靠近机器人后重试，或在下方手动填写 IP。","No robots found. Move closer and retry, or enter an IP below.")}</p>}.into_any()}else{
+                            robots.into_iter().map(|robot|{
+                                let address=robot.address;
+                                let label=address.clone().unwrap_or_else(||if robot.needs_wifi{locale.get().pick("尚未接入 Wi-Fi，请先配网","Join Wi-Fi first")}else{locale.get().pick("未广播 IP，请手动输入","IP unavailable — enter it manually")}.into());
+                                view!{<div class="nearby-device"><div><strong>{robot.name}</strong><small>{label}</small></div><button type="button" class="secondary" disabled={let missing=address.is_none();move||missing||busy.get()} on:click=move |_|{
+                                    if let Some(ip)=address.clone(){
+                                        set_host.set(ip.clone());set_port.set("8443".into());set_error.set(None);set_note.set(None);set_busy.set(true);
+                                        connect_robot(ConnectRequest::Lan{host:ip,port:Some(8443)},set_session,set_busy,set_error,set_policies,set_skills);
+                                    }
+                                }>{locale.get().pick("连接这台","Connect")}</button></div>}
+                            }).collect_view().into_any()
+                        })}
+                        </div>
+                    })}
+                    <details class="manual-connect" prop:open=move ||session.get().is_some()><summary>{move||locale.get().pick("手动连接","Connect manually")}</summary>
                     <div class="segmented" role="group" aria-label="Transport">
                         <button
                             type="button"
@@ -440,6 +476,7 @@ pub fn ConnectPanel(
                         }}
                     </div>
 
+                    </details>
                     {move || error.get().map(|message| view! {
                         <p class="error-banner" role="alert">{message}</p>
                     })}

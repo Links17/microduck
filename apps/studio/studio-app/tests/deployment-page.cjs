@@ -24,7 +24,10 @@ async function run() {
     page.setDefaultTimeout(10000);
     await page.addInitScript(() => {
       const slot={id:"walk",path:"/robot/walk.onnx",sha256:"a".repeat(64),active:false};
+      window.scanned=0;
       window.__TAURI__={event:{listen:async()=>()=>{}},core:{invoke:async(command,args)=>{
+        if(command==="nearby_robots") return window.scanned++===0?[]:[{name:"duck-offline",address:null,needs_wifi:true},{name:"duck-test",address:"192.0.2.10",needs_wifi:false}];
+        if(command==="connect") {window.connectedTo=args.request;return {generation:1,kind:"lan",endpoint:"192.0.2.10:8443"};}
         if(command==="models_list") return [{id:"walk-id",kind:"onnx",slot:"walking",name:"Walking policy",file:"walk.onnx",sha256:"b".repeat(64),origin:"imported",bytes:100,importedAt:1}];
         if(command==="deployment_inspect") return [slot];
         if(command==="deployment_apply") {window.applied=args;return {...slot,path:"/robot/new.onnx",sha256:"b".repeat(64)};}
@@ -38,6 +41,7 @@ async function run() {
     assert.equal(await panel.locator(".slot-card").count(),6);
     const submit=panel.locator(".deploy-submit button");
     assert.equal(await submit.isDisabled(),true);
+    await panel.locator(".wonderduck-connection summary").click();
     await panel.locator(".deploy-address button").click();
     await panel.getByRole("alert").waitFor();
     await panel.locator(".slot-select").first().click();
@@ -47,11 +51,23 @@ async function run() {
     await panel.locator(".deploy-address button").click();
     await panel.locator(".deploy-status.online").waitFor();
     await submit.click();
-    await panel.locator("details summary").click();
-    assert.match(await panel.locator("details").innerText(),/new.onnx/);
+    await panel.locator(".deploy-scroll details summary").click();
+    assert.match(await panel.locator(".deploy-scroll details").innerText(),/new.onnx/);
     assert.equal(await page.evaluate(()=>window.applied.modelId),"walk-id");
     await panel.locator(".deploy-unpick").click();
     assert.equal(await submit.isDisabled(),true);
+    await panel.getByRole("button",{name:/连接我的 Microduck|Connect my Microduck/}).click();
+    const dialog=page.getByRole("dialog");
+    await dialog.getByRole("button",{name:/查找附近的 Microduck|Find nearby Microducks/}).click();
+    await dialog.getByRole("status").filter({hasText:/未发现机器人|No robots found/}).waitFor();
+    await dialog.getByRole("button",{name:/查找附近的 Microduck|Find nearby Microducks/}).click();
+    const robots=dialog.locator(".nearby-device");
+    await robots.last().waitFor();
+    assert.equal(await robots.first().locator("button").isDisabled(),true);
+    await robots.last().locator("button").click();
+    await page.waitForFunction(()=>window.connectedTo?.host==="192.0.2.10");
+    assert.equal(await page.evaluate(()=>window.connectedTo.port),8443);
+    console.log("Nearby selection, missing Wi-Fi and official Microduck connection passed.");
     console.log("Deployment selection, connection, confirmed readback and clearing passed.");
   } finally { if(browser) await browser.close(); server.close(); }
 }

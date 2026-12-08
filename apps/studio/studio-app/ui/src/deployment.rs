@@ -32,12 +32,17 @@ pub fn DeploymentPanel(
     session: ReadSignal<Option<SessionFacts>>,
     locale: ReadSignal<Locale>,
     set_panel: WriteSignal<Panel>,
+    open_connect: WriteSignal<bool>,
 ) -> impl IntoView {
-    view! { {move || if session.get().is_some(){view!{<crate::deploy::DeployPanel session=session locale=locale/>}.into_any()}else{view!{<ConsoleDeployment locale=locale set_panel=set_panel/>}.into_any()}} }
+    view! { {move || if session.get().is_some(){view!{<crate::deploy::DeployPanel session=session locale=locale/>}.into_any()}else{view!{<ConsoleDeployment locale=locale set_panel=set_panel open_connect=open_connect/>}.into_any()}} }
 }
 
 #[component]
-fn ConsoleDeployment(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> impl IntoView {
+fn ConsoleDeployment(
+    locale: ReadSignal<Locale>,
+    set_panel: WriteSignal<Panel>,
+    open_connect: WriteSignal<bool>,
+) -> impl IntoView {
     let host = RwSignal::new(String::new());
     let port = RwSignal::new("8090".to_owned());
     let endpoint = RwSignal::new(None::<(String, u16)>);
@@ -154,11 +159,12 @@ fn ConsoleDeployment(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) 
     };
     view! {<section class="console-deploy">
     <header class="sim-head"><h1 class="sim-title">{move||locale.get().pick("部署模型","Deploy models")}</h1><button class="sim-manage" on:click=move |_|set_panel.set(Panel::Models)>{move||locale.get().pick("管理模型库","Manage model library")}</button></header>
-    <div class="deploy-address">
+    <div class="official-connect"><div><strong>"Microduck"</strong><small>{move||locale.get().pick("通过蓝牙查找，通过 Wi-Fi 连接","Discover via Bluetooth and connect over Wi-Fi")}</small></div><button class="primary" on:click=move |_|open_connect.set(true)>{move||locale.get().pick("连接我的 Microduck","Connect my Microduck")}</button></div>
+    <details class="wonderduck-connection"><summary>{move||locale.get().pick("WonderDuck 控制台连接","WonderDuck console connection")}</summary><div class="deploy-address">
     <label class="field"><span>{move||locale.get().pick("机器人地址","Robot address")}</span><input placeholder=move||locale.get().pick("局域网 IP","LAN IP") disabled=move||busy.get()||endpoint.get().is_some() prop:value=move||host.get() on:input=move|e|host.set(event_target_value(&e))/></label>
     <label class="field"><span>{move||locale.get().pick("端口","Port")}</span><input disabled=move||busy.get()||endpoint.get().is_some() prop:value=move||port.get() on:input=move|e|port.set(event_target_value(&e))/></label>
     <span class="deploy-status" class:online=move||endpoint.get().is_some()>{move||if endpoint.get().is_some(){locale.get().pick("● 已连接","● Connected")}else{locale.get().pick("● 未连接","● Disconnected")}}</span>
-    <button class:primary=move||endpoint.get().is_none() class:ghost=move||endpoint.get().is_some() disabled=move||busy.get() on:click=connect>{move||if endpoint.get().is_some(){locale.get().pick("断开连接","Disconnect")}else{locale.get().pick("连接机器人","Connect robot")}}</button></div>
+    <button class:primary=move||endpoint.get().is_none() class:ghost=move||endpoint.get().is_some() disabled=move||busy.get() on:click=connect>{move||if endpoint.get().is_some(){locale.get().pick("断开连接","Disconnect")}else{locale.get().pick("连接机器人","Connect robot")}}</button></div></details>
     <div class="deploy-scroll"><div class="slot-grid">{ModelSlot::ALL.into_iter().map(|slot|{
         let i=slot.index();let key=slot.console_id();
         view!{<article class="slot-card"><div class="slot-top"><img class="slot-thumb" src=format!("deployment-art/{i}.png") alt=""/><div class="slot-copy">

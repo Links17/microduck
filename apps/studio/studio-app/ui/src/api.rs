@@ -849,3 +849,12 @@ pub async fn deployment_apply(
     )
     .await
 }
+#[derive(Clone, Deserialize)]
+pub struct NearbyRobot {
+    pub name: String,
+    pub address: Option<String>,
+    pub needs_wifi: bool,
+}
+pub async fn nearby_robots() -> Result<Vec<NearbyRobot>, UiError> {
+    invoke_no_args("nearby_robots").await
+}

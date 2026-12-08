@@ -2820,3 +2820,17 @@ button:focus-visible {
 .frame:has(.console-deploy) .rail-head {height:98px}
 .console-deploy {padding-top:22px;padding-right:24px}
 .console-deploy .deploy-submit .primary:disabled {background:color-mix(in srgb,var(--accent) 31%,var(--bg))}
+.official-connect,.nearby-device {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;background:var(--surface);border:1px solid var(--border);border-radius:12px}
+.official-connect small,.nearby-device small {display:block;margin-top:4px;color:var(--muted)}
+.official-connect .primary,.nearby-robots .primary {margin:0;color:white}
+.nearby-robots {display:grid;gap:8px;margin-bottom:12px}
+.wonderduck-connection summary {cursor:pointer;font-size:12px;color:var(--muted)}
+.wonderduck-connection[open] summary {margin-bottom:8px}
+.modal-panel:has(.robot-connect.discovering) {width:min(540px,100%);padding:24px;background:var(--surface)}
+.robot-connect.discovering .connect-grid {display:block}
+.robot-connect.discovering .session-card,.robot-connect.discovering .kicker,.robot-connect.discovering .summary {display:none}
+.robot-connect.discovering .connect-form {padding:0;border:0;background:transparent;box-shadow:none}
+.manual-connect summary {cursor:pointer;color:var(--muted);font-size:13px}
+.manual-connect[open] > .segmented {margin:12px 0}
+.nearby-robots .primary {justify-self:start}
+.robot-connect.discovering > .card {display:none}
