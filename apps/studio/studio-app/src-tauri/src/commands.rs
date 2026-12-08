@@ -2,8 +2,9 @@
 //! [`StudioState`]; the UI never sees a JSON-RPC envelope.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use studio_core::model;
 use studio_core::{Error, ErrorCode};
@@ -22,6 +23,10 @@ use crate::session::{
 use crate::simulation::{SimFacts, SimRequest, SimState, SimStatus};
 use crate::training::{
     JobView, TrainingRecord, TrainingRequest, TrainingState, TrainingStatus, TrainingView,
+};
+use crate::viewer::{
+    CameraInput, FRAME_EVENT, FrameSink, ViewerFacts, ViewerInput, ViewerRequest, ViewerState,
+    ViewerStatus,
 };
 use studio_runtime::{ExportRequest, ModelRecord, PublishRequest, TrainingTarget};
 
@@ -340,6 +345,20 @@ pub async fn model_path(state: State<'_, ModelState>, id: String) -> Result<Stri
 }
 
 #[tauri::command]
+pub async fn models_resolve(
+    state: State<'_, ModelState>,
+    ids: Vec<String>,
+) -> Result<Vec<crate::models::ResolvedModel>, CommandError> {
+    let state = state.inner().clone();
+    blocking(move || {
+        ids.iter()
+            .map(|id| state.resolve(id))
+            .collect::<studio_core::Result<Vec<_>>>()
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn model_export(
     state: State<'_, ModelState>,
     request: ExportRequest,
@@ -517,4 +536,68 @@ mod tests {
         assert_eq!(error.code().as_u32(), 4001);
         assert!(error.to_string().contains("reading"), "{error}");
     }
+}
+
+#[tauri::command]
+pub async fn viewer_start(
+    app: AppHandle,
+    state: State<'_, ViewerState>,
+    request: ViewerRequest,
+) -> Result<ViewerFacts, CommandError> {
+    let state = state.inner().clone();
+    let sink: FrameSink = Arc::new(move |payload| {
+        let _ = app.emit(FRAME_EVENT, payload);
+    });
+    blocking(move || state.start(request, sink)).await
+}
+
+#[tauri::command]
+pub async fn viewer_preview(
+    state: State<'_, ViewerState>,
+    request: ViewerRequest,
+) -> Result<String, CommandError> {
+    let state = state.inner().clone();
+    blocking(move || state.preview(request)).await
+}
+
+#[tauri::command]
+pub async fn viewer_stop(state: State<'_, ViewerState>) -> Result<(), CommandError> {
+    let state = state.inner().clone();
+    blocking(move || state.stop()).await
+}
+
+#[tauri::command]
+pub async fn viewer_status(state: State<'_, ViewerState>) -> Result<ViewerStatus, CommandError> {
+    let state = state.inner().clone();
+    blocking(move || state.status()).await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CameraArgs {
+    pub input: CameraInput,
+}
+
+#[tauri::command]
+pub async fn viewer_camera(
+    state: State<'_, ViewerState>,
+    request: CameraArgs,
+) -> Result<(), CommandError> {
+    let state = state.inner().clone();
+    blocking(move || state.camera(request.input)).await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ViewerInputArgs {
+    pub input: ViewerInput,
+}
+
+#[tauri::command]
+pub async fn viewer_input(
+    state: State<'_, ViewerState>,
+    request: ViewerInputArgs,
+) -> Result<(), CommandError> {
+    let state = state.inner().clone();
+    blocking(move || state.input(request.input)).await
 }

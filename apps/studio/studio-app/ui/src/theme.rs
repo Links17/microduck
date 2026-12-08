@@ -2,8 +2,8 @@
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Theme {
-    #[default]
     Light,
+    #[default]
     Dark,
 }
 

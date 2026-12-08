@@ -6,10 +6,20 @@
 
 use std::path::PathBuf;
 
+use serde::Serialize;
 use studio_core::{Error, ErrorCode, Result};
-use studio_runtime::{ExportRequest, Library, ModelRecord, PublishRequest};
+use studio_runtime::{ExportRequest, Library, ModelKind, ModelRecord, PublishRequest};
 
 use crate::workspace;
+
+/// Where a model id points, as a simulation slot needs it.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResolvedModel {
+    pub path: String,
+    pub kind: ModelKind,
+    pub task: Option<String>,
+}
 
 /// The one model library this shell reads and writes.
 #[derive(Clone)]
@@ -65,6 +75,16 @@ impl ModelState {
     pub fn path(&self, id: &str) -> Result<String> {
         let record = self.library.get(id)?;
         Ok(self.library.path(&record).to_string_lossy().into_owned())
+    }
+
+    /// The file behind a model id plus what a simulation slot needs to know.
+    pub fn resolve(&self, id: &str) -> Result<ResolvedModel> {
+        let record = self.library.get(id)?;
+        Ok(ResolvedModel {
+            path: self.library.path(&record).to_string_lossy().into_owned(),
+            kind: record.kind,
+            task: record.task,
+        })
     }
 
     pub fn export(&self, request: &ExportRequest) -> Result<ModelRecord> {

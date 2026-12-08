@@ -97,7 +97,7 @@ Robot control is typed all the way down. `robot_set_skill` and
 protocol's own `SkillParams` shape: a name is required, and path, duration and
 the three-axis command are optional, where omitted means the robot's default.
 The boundary refuses an empty name, a non-positive duration and a non-finite
-command before a session is needed. The Connect panel's trajectory view is
+command before a session is needed. The Connect dialog's trajectory view is
 derived from `robot.state`: it keeps the last 3,000 distinct odometry positions,
 normalises them into a 100×100 viewBox with the y axis flipped, and clears on
 disconnect. It is a view, not a recording.
@@ -150,14 +150,51 @@ resume point, not an installed artifact.
 
 ## Simulation
 
-The studio orchestrates the existing twin; it does not reimplement MuJoCo.
-`infer_policy.py` is the policy rehearsal reference, and `duck-body` +
-`robotd --sim` is the deploy-verification twin
-([`simulation.md`](simulation.md) owns the seam). WebGPU/`wgpu` is the display
-path, not a physics engine. A Rust scene renderer is post-v1 and must be
-validated against `infer_policy.py --save-csv`.
+The studio orchestrates Python MuJoCo; it does not reimplement physics or
+rendering. Two entry points share the twin
+([`simulation.md`](simulation.md) owns the seam).
 
-`studio-runtime::Simulation` starts the two halves in the order that matters:
+The Simulate panel has two preparation modes over one viewer. **ONNX inference**
+shows the six robot policy slots — walking, standing, sit/stand, ground pick,
+left kick and right kick — as illustrated cards. A per-slot menu offers the
+official default, the local records whose task matches that slot, and a restore
+row; a start resolves every chosen id to a file through `models_resolve` and
+needs all six. The official online feed WonderRL defaults to has no endpoint
+here, so the official rows are a visual default, not a runnable download, and a
+start says which local models are still missing. **Checkpoint simulation** is a
+single panel over the model library: one `.pt` record is resolved, its recorded
+task selects the policy slot, and the backend exports it before the run. Both
+modes share the collapsible advanced block: repository root, colourway, custom
+`.xml` scene, initial X/Y/yaw velocity, CSV capture, copy-command and the local
+process record. `viewer_preview` returns the exact command a start would use
+without launching it; the copy action puts that command on the clipboard.
+
+The **policy viewport** runs `infer_policy.py` under
+`src-tauri/resources/studio_viewer.py`. The bridge replaces
+`mujoco.viewer.launch_passive` with an offscreen `mujoco.Renderer` and replaces
+the terminal input with a JSON-line reader on the child's stdin. Frames travel
+to the app as top-down RGBA8 over a loopback TCP socket the Rust side opens
+before the child starts; the request for each frame is six doubles (orbit,
+pan, zoom, reset). Driving, speed, pause, push, pose, reset and colourway are
+commands on the same channel, including the `g`/`y`/`k`/`l` behavior keys. The
+running screen paints those frames on a canvas under an FPS pill and puts the
+same commands on a grouped key bar (move, actions, disturbance, simulation) with
+`W`/`S`/`A`/`D`/`X`/`G`/`R`/`Q`/`E`/`Space`/`T`/`P` shortcuts; its log card
+follows the newest line until the user unticks it. Ending freezes the log with
+"Quit requested"/"Inference stopped." and shows the end summary; the summary
+never reads the stopped viewer. A window that closes mid-stream is a normal end,
+not a crash. Each `.pt` checkpoint is exported first with
+`scripts/export.py <task> --checkpoint-file … --onnx-file …`; the export is
+reused while it is newer than the checkpoint. `save_csv: "auto"` writes
+under `<root>/.studio/exports/sim-<millis>.csv`. A Rust scene renderer is
+post-v1 and must be validated against `infer_policy.py --save-csv`.
+
+The **deploy-verification twin** is `duck-body` + `robotd --sim`. Its
+`sim_start`/`sim_stop`/`sim_status` commands and the runtime supervisor remain,
+but the simulation page no longer embeds their controls; it is exercised from
+`studio-probe` and tests rather than the policy console.
+
+`studio-runtime::Simulation` starts the twin's two halves in the order that matters:
 the MuJoCo body first, then the daemon, both supervised. It reserves the body
 port, substitutes it into `robotd --sim 127.0.0.1:<port>`, and waits for the
 daemon's Unix socket. A failure on either half stops both, and the body's port
@@ -180,8 +217,9 @@ The **CSV recorder** follows the session's `robot.state` watch, so it records
 the same snapshots the UI shows and stops when the session is replaced. Its
 schema is fixed at 50 columns — time, policy, loop, movement, safety, gravity,
 odometry, fifteen joints and fifteen targets — and missing facts are blank, not
-shifted. `stop_recording` flushes and reports the row count. NPZ input and
-checkpoint simulation remain on the milestone list.
+shifted. `stop_recording` flushes and reports the row count. A motion `.npz`
+travels through ONNX export as `--motion-file` for tracking tasks; it is not a
+simulation command. Custom scenes are `.xml` and are passed as `--scene`.
 
 ## Training
 
@@ -256,17 +294,25 @@ person confirms.
 
 ## Local profile and environment check
 
-The title bar carries a name kept in `<data>/profile.json` and nothing else: no
-account, no token, no network. Saving an empty name returns the shell to a
+The window uses a macOS overlay title bar (`titleBarStyle: Overlay`,
+`hiddenTitle`): the rail's head is a drag region and leaves room for the native
+traffic lights. Before the workbench, the product-selection screen presents one
+Microduck card; entering the workbench, and the rail head's back chip, move
+between the two without recreating the shell. Inside the workbench the rail
+holds the brand, the current product, the four panel entries and a status button
+that opens the Connect dialog.
+
+The rail's foot carries a name kept in `<data>/profile.json` and nothing else:
+no account, no token, no network. Saving an empty name returns the shell to a
 guest. WonderRL's Hiwonder sign-in has no counterpart because the studio does
 not join that service.
 
-The Simulate panel can check the paths a start would use before it starts:
-repository, `.venv`, `duck-body` (executable), `robotd` (executable), the params
-file and `libonnxruntime` (explicit or discovered). Each row is a fact with an
-absolute path and ready/missing, so "the body did not start" has an answer
-before the process exists. The Python runtime itself is still user-provided;
-the installer component work remains post-v1.
+The environment-check commands (`environment_check`) still report the
+repository, `.venv`, `duck-body`, `robotd`, params and `libonnxruntime` as
+absolute paths with ready/missing, so "the body did not start" has an answer
+before the process exists; the policy console does not show that table. The
+Python runtime itself is still user-provided; the installer component work
+remains post-v1.
 
 ## Packaging
 

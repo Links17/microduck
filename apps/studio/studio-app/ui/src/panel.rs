@@ -1,4 +1,4 @@
-//! The five workbench panels. The order here is the sidebar order.
+//! The four workbench panels. Connect is a dialog, not a panel.
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Panel {
@@ -10,13 +10,7 @@ pub enum Panel {
 }
 
 impl Panel {
-    pub const ALL: [Self; 5] = [
-        Self::Connect,
-        Self::Simulate,
-        Self::Train,
-        Self::Models,
-        Self::Deploy,
-    ];
+    pub const ALL: [Self; 4] = [Self::Train, Self::Models, Self::Simulate, Self::Deploy];
 
     /// The row in the localized copy catalog.
     pub fn index(self) -> usize {
@@ -32,11 +26,11 @@ impl Panel {
     /// The two-digit marker shown beside the label.
     pub fn number(self) -> &'static str {
         match self {
-            Self::Connect => "01",
-            Self::Simulate => "02",
-            Self::Train => "03",
-            Self::Models => "04",
-            Self::Deploy => "05",
+            Self::Train => "01",
+            Self::Models => "02",
+            Self::Simulate => "03",
+            Self::Deploy => "04",
+            Self::Connect => "05",
         }
     }
 }

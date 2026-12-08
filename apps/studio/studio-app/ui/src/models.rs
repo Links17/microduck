@@ -17,6 +17,11 @@ use crate::copy::{ModelsText, catalog};
 use crate::panel::Panel;
 use crate::widgets::facts;
 
+fn blank(value: String) -> Option<String> {
+    let value = value.trim().to_owned();
+    (!value.is_empty()).then_some(value)
+}
+
 fn size(bytes: u64) -> String {
     if bytes >= 1024 * 1024 {
         format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
@@ -105,6 +110,7 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>) -> impl IntoView {
     let (host, set_host) = signal(String::new());
     let (task, set_task) = signal(String::new());
     let (checkpoint, set_checkpoint) = signal(String::new());
+    let (motion_file, set_motion_file) = signal(String::new());
     let (exporting, set_exporting) = signal(false);
 
     let (pub_root, set_pub_root) = signal(String::new());
@@ -205,6 +211,7 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>) -> impl IntoView {
             target: target_of(remote.get(), &uv.get(), &root.get(), &host.get()),
             task: task.get(),
             checkpoint: checkpoint.get(),
+            motion_file: blank(motion_file.get()),
         };
         spawn_local(async move {
             match api::model_export(request).await {
@@ -469,6 +476,15 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>) -> impl IntoView {
                                 prop:value=move || checkpoint.get()
                                 placeholder=move || copy.get().checkpoint_hint
                                 on:input=move |event| set_checkpoint.set(event_target_value(&event))
+                            />
+                        </label>
+                        <label class="field">
+                            <span>{move || copy.get().motion_file}</span>
+                            <input
+                                type="text"
+                                prop:value=move || motion_file.get()
+                                placeholder=move || copy.get().motion_file_hint
+                                on:input=move |event| set_motion_file.set(event_target_value(&event))
                             />
                         </label>
                     </div>

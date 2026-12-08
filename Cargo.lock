@@ -7521,7 +7521,9 @@ dependencies = [
 name = "studio-app"
 version = "0.12.0"
 dependencies = [
+ "base64 0.22.1",
  "duck-ipc-proto",
+ "image",
  "serde",
  "serde_json",
  "studio-core",
@@ -7543,9 +7545,11 @@ dependencies = [
  "leptos",
  "serde",
  "serde-wasm-bindgen",
+ "serde_json",
  "studio-core",
  "wasm-bindgen",
  "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]
