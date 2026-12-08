@@ -190,13 +190,17 @@ impl ViewerState {
     }
 
     pub fn start(&self, request: ViewerRequest, sink: FrameSink) -> Result<ViewerFacts> {
-        if self
-            .running
-            .lock()
-            .map_err(|_| state_error("the viewer lock is poisoned"))?
-            .is_some()
         {
-            return Err(state_error("a simulation viewer is already running"));
+            let mut slot = self
+                .running
+                .lock()
+                .map_err(|_| state_error("the viewer lock is poisoned"))?;
+            if let Some(viewer) = slot.as_ref() {
+                if viewer.is_alive() {
+                    return Err(state_error("a simulation viewer is already running"));
+                }
+                *slot = None;
+            }
         }
         let spec = Spec::validate(&request)?;
         let script = viewer_script()?;
@@ -346,6 +350,13 @@ impl ViewerState {
 }
 
 impl Viewer {
+    fn is_alive(&self) -> bool {
+        self.child
+            .lock()
+            .map(|mut child| matches!(child.try_wait(), Ok(None)))
+            .unwrap_or(false)
+    }
+
     fn stop(&self) {
         self.stop.store(true, Ordering::SeqCst);
         if let Ok(mut stdin) = self.stdin.lock() {
@@ -716,7 +727,7 @@ fn read_frames(viewer: Arc<Viewer>, mut stream: TcpStream, sink: FrameSink) {
             note_end(&viewer, format!("sending a camera request: {error}"));
             return;
         }
-        if let Err(error) = stream.read_exact(&mut header) {
+        if let Err(error) = read_exact(&mut stream, &mut header) {
             note_end(&viewer, format!("reading a frame header: {error}"));
             return;
         }
@@ -731,7 +742,7 @@ fn read_frames(viewer: Arc<Viewer>, mut stream: TcpStream, sink: FrameSink) {
             return;
         }
         let mut rgba = vec![0_u8; width as usize * height as usize * 4];
-        if let Err(error) = stream.read_exact(&mut rgba) {
+        if let Err(error) = read_exact(&mut stream, &mut rgba) {
             note_end(&viewer, format!("reading a frame: {error}"));
             return;
         }
@@ -772,6 +783,26 @@ fn note_end(viewer: &Viewer, message: String) {
     {
         *error = Some(message);
     }
+}
+
+/// Fill `buffer` from a socket that has a read timeout. A timeout is not the
+/// end of the stream: the viewer can need longer than the timeout to render a
+/// frame, and a partial read must keep the bytes it already received.
+fn read_exact(stream: &mut TcpStream, buffer: &mut [u8]) -> std::io::Result<()> {
+    let mut filled = 0;
+    while filled < buffer.len() {
+        match stream.read(&mut buffer[filled..]) {
+            Ok(0) => return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof)),
+            Ok(read) => filled += read,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
 }
 
 fn write_request(stream: &mut TcpStream, camera: CameraInput) -> std::io::Result<()> {
@@ -1402,5 +1433,60 @@ with socket.create_connection(("127.0.0.1", port), timeout=5) as connection:
         drop(frames);
         state.stop().unwrap();
         assert!(!state.status().unwrap().running);
+    }
+
+    #[test]
+    fn a_viewer_that_exits_does_not_block_the_next_start() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        std::fs::create_dir_all(root.join("scripts")).unwrap();
+        std::fs::write(root.join("scripts/infer_policy.py"), b"# fake\n").unwrap();
+        let model = root.join("walking.onnx");
+        std::fs::write(&model, b"x").unwrap();
+        write(&root.join(".venv/bin/python"), "#!/bin/sh\nexit 0\n", true);
+
+        let state = ViewerState::new();
+        let request = || {
+            let mut request = request(root);
+            request.slots.walking = slot(&model);
+            request
+        };
+        let sink: FrameSink = Arc::new(|_| {});
+
+        state.start(request(), Arc::clone(&sink)).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while state.status().unwrap().running && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            !state.status().unwrap().running,
+            "the fake viewer did not exit"
+        );
+
+        let facts = state
+            .start(request(), sink)
+            .expect("a viewer that exited must not block the next start");
+        assert!(facts.pid > 0);
+        state.stop().unwrap();
+    }
+
+    #[test]
+    fn a_slow_frame_survives_the_read_timeout() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let writer = std::thread::spawn(move || {
+            let mut stream = TcpStream::connect(address).unwrap();
+            stream.write_all(&[1, 2, 3]).unwrap();
+            std::thread::sleep(Duration::from_millis(150));
+            stream.write_all(&[4, 5, 6]).unwrap();
+        });
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_millis(50)))
+            .unwrap();
+        let mut buffer = [0_u8; 6];
+        read_exact(&mut stream, &mut buffer).unwrap();
+        assert_eq!(buffer, [1, 2, 3, 4, 5, 6]);
+        writer.join().unwrap();
     }
 }
