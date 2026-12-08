@@ -26,7 +26,8 @@
 | History, reward curves, checkpoints | `training_*`, `checkpoint_browser`; `src-tauri/src/training.rs` | exact (JSON history, parsed curve, `model_<n>.pt` scan; local and SSH live/history checkpoints import into the library with the run task) |
 | Model library, import `.pt`/ONNX | `workbench_models`, `model_slots`; `studio-runtime/src/library.rs`, `ui/src/models.rs` | exact (SHA256 identity, JSON records) |
 | ONNX export | `microduck_rl scripts/export.py`; `Library::export` | exact (local or over SSH, `--checkpoint-file`, optional `--motion-file`) |
-| Official model download, W&B export | AOT strings | out |
+| W&B run export | Observed advanced export dialog; runtime export CLI | implemented (entity/project/run, optional motion and local ONNX output; live W&B validation pending) |
+| Official model download | Official catalog and HTTP sidecars | out |
 | Deploy to robot | `robot_deployment`, `microduck_backend`; `ui/src/deploy.rs` | approx (HF `publish` + `policy.fetch`; path load for a shared filesystem) |
 | SHA256, provenance confirmation, uncertain result | `robot_deployment` strings; `LoadOutcome::uncertain` | exact (re-reads `robot.policies`) |
 | Auto-update | `updates/*` | out v1 (release machinery stays `daemon-v*`) |

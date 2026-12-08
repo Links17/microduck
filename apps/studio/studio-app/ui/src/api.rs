@@ -540,6 +540,8 @@ pub struct ExportRequest {
     pub target: TrainingTarget,
     pub task: String,
     pub checkpoint: String,
+    pub wandb_run_path: Option<String>,
+    pub save_path: Option<String>,
     #[serde(default)]
     pub motion_file: Option<String>,
 }

@@ -111,6 +111,8 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>) -> impl IntoView {
     let (task, set_task) = signal(String::new());
     let (checkpoint, set_checkpoint) = signal(String::new());
     let (motion_file, set_motion_file) = signal(String::new());
+    let (wandb, set_wandb) = signal(String::new());
+    let (output, set_output) = signal(String::new());
     let (exporting, set_exporting) = signal(false);
 
     let (pub_root, set_pub_root) = signal(String::new());
@@ -214,10 +216,13 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>) -> impl IntoView {
             target: target_of(remote.get(), &uv.get(), &root.get(), &host.get()),
             task: task.get(),
             checkpoint: checkpoint.get(),
+            wandb_run_path: blank(wandb.get()),
+            save_path: blank(output.get()),
             motion_file: blank(motion_file.get()),
         };
         spawn_local(async move {
             if request.checkpoint.trim().is_empty()
+                && request.wandb_run_path.is_none()
                 && matches!(request.target, TrainingTarget::Local { .. })
                 && let Some(model) = picked
             {
@@ -494,6 +499,13 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>) -> impl IntoView {
                                 on:input=move |event| set_checkpoint.set(event_target_value(&event))
                             />
                         </label>
+                        <label class="field"><span>{move || locale.get().pick("保存位置", "Save location")}</span>
+                            <input type="text" placeholder="/path/to/policy.onnx" prop:value=move || output.get() on:input=move |ev| set_output.set(event_target_value(&ev)) />
+                        </label>
+                        <details><summary>{move || locale.get().pick("高级选项", "Advanced options")}</summary>
+                        <label class="field"><span>{move || locale.get().pick("或 W&B 运行路径", "Or W&B run path")}</span>
+                            <input type="text" placeholder="entity/project/run_id" prop:value=move || wandb.get() on:input=move |ev| set_wandb.set(event_target_value(&ev)) />
+                        </label>
                         <label class="field">
                             <span>{move || copy.get().motion_file}</span>
                             <input
@@ -503,12 +515,13 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>) -> impl IntoView {
                                 on:input=move |event| set_motion_file.set(event_target_value(&event))
                             />
                         </label>
+                        </details>
                     </div>
                     <div class="form-actions">
                         <button
                             type="submit"
                             class="primary"
-                            disabled=move || exporting.get() || selected.get().is_none()
+                            disabled=move || exporting.get()
                         >
                             {move || if exporting.get() { copy.get().exporting } else { copy.get().export }}
                         </button>

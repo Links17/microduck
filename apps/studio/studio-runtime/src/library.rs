@@ -86,6 +86,10 @@ pub struct ExportRequest {
     pub task: String,
     /// The checkpoint path as the target machine sees it.
     pub checkpoint: String,
+    #[serde(default)]
+    pub wandb_run_path: Option<String>,
+    #[serde(default)]
+    pub save_path: Option<PathBuf>,
     /// A motion `.npz` for tracking tasks, as the target machine sees it.
     #[serde(default)]
     pub motion_file: Option<String>,
@@ -273,23 +277,28 @@ impl Library {
     /// then import the ONNX it produced.
     pub fn export(&self, request: &ExportRequest) -> Result<ModelRecord> {
         identifier("task", &request.task)?;
-        if request.checkpoint.trim().is_empty() {
-            return Err(request_error("a checkpoint path is required"));
-        }
-        let stamp = unix_millis();
-        let name = format!("studio-export-{stamp}.onnx");
-        let local = std::env::temp_dir().join(format!(
-            "microduck-studio-{}-{stamp}.onnx",
-            std::process::id()
-        ));
+        let input = ExportInput::parse(&request.checkpoint, request.wandb_run_path.as_deref())?;
+        let temporary = tempfile::Builder::new()
+            .prefix("studio-export-")
+            .tempdir()
+            .map_err(|e| state_error(e.to_string()))?;
+        let name = format!(
+            "{}.onnx",
+            temporary
+                .path()
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+        );
+        let local = temporary.path().join(&name);
         let output = match &request.target {
             TrainingTarget::Local { .. } => local.to_string_lossy().into_owned(),
             TrainingTarget::Ssh { root, .. } => format!("{root}/.studio-export/{name}"),
         };
-        let spec = export_command(
+        let spec = export_input_command(
             &request.target,
             &request.task,
-            &request.checkpoint,
+            input,
             &output,
             request.motion_file.as_deref(),
         )?;
@@ -300,11 +309,27 @@ impl Library {
         let record = self.import_as(
             &local,
             ModelOrigin::Exported,
-            Some(format!("export:{}", request.checkpoint)),
+            Some(format!("export:{}", input.value())),
             Some(request.task.clone()),
-        );
-        let _ = std::fs::remove_file(&local);
-        record
+        )?;
+        if let Some(destination) = &request.save_path {
+            let parent = destination
+                .parent()
+                .filter(|_| {
+                    destination.is_absolute()
+                        && destination
+                            .extension()
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case("onnx"))
+                })
+                .ok_or_else(|| request_error("choose an absolute .onnx output path"))?;
+            let staged =
+                tempfile::NamedTempFile::new_in(parent).map_err(|e| state_error(e.to_string()))?;
+            std::fs::copy(&local, staged.path()).map_err(|e| state_error(e.to_string()))?;
+            staged
+                .persist_noclobber(destination)
+                .map_err(|e| state_error(format!("saving {}: {e}", destination.display())))?;
+        }
+        Ok(record)
     }
 
     /// Publish a model to the Hub with `uv run publish`, and remember the URL.
@@ -368,8 +393,61 @@ pub fn export_command(
     output: &str,
     motion_file: Option<&str>,
 ) -> Result<LaunchSpec> {
+    export_input_command(
+        target,
+        task,
+        ExportInput::parse(checkpoint, None)?,
+        output,
+        motion_file,
+    )
+}
+
+#[derive(Clone, Copy)]
+enum ExportInput<'a> {
+    File(&'a str),
+    Wandb(&'a str),
+}
+impl<'a> ExportInput<'a> {
+    fn parse(path: &'a str, run: Option<&'a str>) -> Result<Self> {
+        match (path.trim(), run.map(str::trim).filter(|r| !r.is_empty())) {
+            ("", Some(run))
+                if run.split('/').count() == 3
+                    && run.split('/').all(|s| {
+                        !s.is_empty()
+                            && s.bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+                    }) =>
+            {
+                Ok(Self::Wandb(run))
+            }
+            (path, None) if !path.is_empty() => Ok(Self::File(path)),
+            _ => Err(request_error(
+                "choose a checkpoint file or one W&B entity/project/run",
+            )),
+        }
+    }
+    fn flag(self) -> &'static str {
+        match self {
+            Self::File(_) => "--checkpoint-file",
+            Self::Wandb(_) => "--wandb-run-path",
+        }
+    }
+    fn value(self) -> &'a str {
+        match self {
+            Self::File(v) | Self::Wandb(v) => v,
+        }
+    }
+}
+
+fn export_input_command(
+    target: &TrainingTarget,
+    task: &str,
+    input: ExportInput<'_>,
+    output: &str,
+    motion_file: Option<&str>,
+) -> Result<LaunchSpec> {
     identifier("task", task)?;
-    if checkpoint.trim().is_empty() || output.trim().is_empty() {
+    if output.trim().is_empty() {
         return Err(request_error(
             "a checkpoint and an output path are required",
         ));
@@ -380,8 +458,8 @@ pub fn export_command(
                 "run".to_owned(),
                 "scripts/export.py".to_owned(),
                 task.to_owned(),
-                "--checkpoint-file".to_owned(),
-                checkpoint.to_owned(),
+                input.flag().to_owned(),
+                input.value().to_owned(),
                 "--onnx-file".to_owned(),
                 output.to_owned(),
             ]
@@ -396,8 +474,8 @@ pub fn export_command(
             let mut tokens = vec![
                 "scripts/export.py",
                 task,
-                "--checkpoint-file",
-                checkpoint,
+                input.flag(),
+                input.value(),
                 "--onnx-file",
                 output,
             ];
@@ -420,8 +498,8 @@ pub fn export_command(
                 .arg("BatchMode=yes")
                 .arg("-o")
                 .arg("ConnectTimeout=15")
-                .arg(host)
                 .arg("--")
+                .arg(host)
                 .arg(remote))
         }
     }
@@ -916,9 +994,15 @@ cp "{source}" "$out"
                 },
                 task: "Mjlab-Velocity-Flat-MicroDuck".to_owned(),
                 checkpoint: "/repo/model_300.pt".to_owned(),
+                wandb_run_path: None,
+                save_path: Some(directory.path().join("saved.onnx")),
                 motion_file: None,
             })
             .unwrap();
+        assert_eq!(
+            std::fs::read(directory.path().join("saved.onnx")).unwrap(),
+            std::fs::read(source).unwrap()
+        );
         assert_eq!(record.origin, ModelOrigin::Exported);
         assert_eq!(
             record.task.as_deref(),
@@ -926,6 +1010,20 @@ cp "{source}" "$out"
         );
         assert!(record.source.unwrap().starts_with("export:"));
         assert_eq!(record.contract.unwrap().observation, 61);
+    }
+
+    #[test]
+    fn wandb_export_uses_a_run_in_an_empty_library() {
+        let (_dir, library) = library();
+        let request: ExportRequest = serde_json::from_value(serde_json::json!({
+            "target":{"kind":"local","uv":"/missing-uv","root":"/tmp"},
+            "task":"walk","checkpoint":"","wandbRunPath":"team/project/id"
+        }))
+        .unwrap();
+        assert_eq!(
+            library.export(&request).unwrap_err().code(),
+            ErrorCode::ModelExport
+        );
     }
 
     #[cfg(unix)]

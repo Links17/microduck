@@ -293,6 +293,8 @@ checked in Rust and the truth arrives when it is exported.
 A local export with an empty checkpoint path uses the selected checkpoint's
 stored library copy. An explicit path selects the input on the chosen target.
 
+The export dialog also accepts a W&B entity/project/run through the repository script’s `--wandb-run-path` argument. An optional absolute save path receives a copy of the verified ONNX.
+
 Export runs the repository's own script:
 
 ```text
