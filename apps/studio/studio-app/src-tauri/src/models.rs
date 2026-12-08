@@ -156,6 +156,26 @@ mod tests {
     }
 
     #[test]
+    fn a_registered_checkpoint_resolves_after_restart_and_survives_removal() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("walk.pt");
+        std::fs::write(&file, b"checkpoint fixture").unwrap();
+        let root = directory.path().join("models");
+        let state = ModelState::with_root(root.clone());
+        let record = state.import(&file.to_string_lossy()).unwrap();
+        assert_eq!(record.name, "walk.pt");
+        assert!(state.import(&file.to_string_lossy()).is_err());
+        let reopened = ModelState::with_root(root);
+        assert_eq!(reopened.list(None).unwrap().len(), 1);
+        let resolved = reopened.resolve(&record.id).unwrap();
+        assert_eq!(resolved.kind, ModelKind::Checkpoint);
+        assert_eq!(PathBuf::from(resolved.path), file.canonicalize().unwrap());
+        reopened.delete(&record.id).unwrap();
+        assert!(reopened.list(None).unwrap().is_empty());
+        assert_eq!(std::fs::read(file).unwrap(), b"checkpoint fixture");
+    }
+
+    #[test]
     fn import_list_search_rename_and_delete() {
         let directory = tempfile::tempdir().unwrap();
         let state = ModelState::with_root(directory.path().join("models"));

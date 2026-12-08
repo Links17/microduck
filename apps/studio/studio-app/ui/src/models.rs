@@ -123,6 +123,17 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) ->
     let (slot, set_slot) = signal(None::<ModelSlot>);
     let (import_path, set_import_path) = signal(String::new());
     let (selected, set_selected) = signal(Option::<ModelRecord>::None);
+    let selected_id =
+        Memo::new(move |_| selected.with(|record| record.as_ref().map(|m| m.id.clone())));
+    let selected_path = LocalResource::new(move || {
+        let id = selected_id.get();
+        async move {
+            match id {
+                Some(id) => api::model_path(id).await.ok(),
+                None => None,
+            }
+        }
+    });
     let (name_edit, set_name_edit) = signal(String::new());
 
     let (remote, set_remote) = signal(false);
@@ -194,16 +205,6 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) ->
         set_deploy_export.set(false);
         set_dialog.set(Some(which));
     };
-    let refresh = move || {
-        spawn_local(async move {
-            match api::models_list(None).await {
-                Ok(list) => set_records.set(list),
-                Err(failure) => set_error.set(Some(failure.coded())),
-            }
-        });
-    };
-    refresh();
-
     let choose = move |record: ModelRecord| {
         set_name_edit.set(record.name.clone());
         let inferred = record.slot.and_then(|slot| {
@@ -223,6 +224,23 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) ->
         set_checkpoint.set(String::new());
         set_selected.set(Some(record));
     };
+
+    let refresh = move || {
+        spawn_local(async move {
+            match api::models_list(None).await {
+                Ok(list) => {
+                    if selected.get_untracked().is_none()
+                        && let Some(first) = list.first()
+                    {
+                        choose(first.clone());
+                    }
+                    set_records.set(list);
+                }
+                Err(failure) => set_error.set(Some(failure.coded())),
+            }
+        });
+    };
+    refresh();
 
     let import = move |_| {
         if busy.get() {
@@ -444,8 +462,7 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) ->
                                 let is_checkpoint=record.kind==ModelKind::Checkpoint;
                                 let mut simulation=record.clone();
                                 if simulation.task.is_none() {simulation.task=blank(task.get());}let deployment=record.clone();let training=record.clone();
-                                let path=record.source.clone().unwrap_or_else(||record.file.clone());
-                                let filename=path.rsplit('/').next().unwrap_or(&record.file).to_string();
+                                let filename=record.file.clone();
                                 let info=vec![
                                     (text.kind, if is_checkpoint {"PT"} else {"ONNX"}.to_owned()),
                                     (text.origin,origin_label(record.origin,&text).to_owned()),
@@ -477,7 +494,7 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) ->
                                             </select>
                                         </label>}
                                     })}
-                                    <details><summary>{move || locale.get().pick("文件详情","File details")}</summary><p>{path}</p><p>{registered_at(record.imported_at)}</p>
+                                    <details><summary>{move || locale.get().pick("文件详情","File details")}</summary><p>{move || selected_path.get().flatten().unwrap_or_default()}</p><p>{registered_at(record.imported_at)}</p>
                                         <button class="ghost" on:click=move |_| {
                                             let id=id.clone();
                                             spawn_local(async move {

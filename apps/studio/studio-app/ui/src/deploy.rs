@@ -58,6 +58,12 @@ pub fn DeployPanel(
                 set_models.set(list);
             }
         });
+        if session.get_untracked().is_none() {
+            set_policies.set(None);
+            set_outcome.set(None);
+            set_slot.set(String::new());
+            return;
+        }
         spawn_local(async move {
             match api::policies().await {
                 Ok(summary) => {
@@ -83,13 +89,8 @@ pub fn DeployPanel(
     };
 
     Effect::new(move |_| {
-        if session.get_untracked().is_some() {
-            refresh();
-        } else {
-            set_policies.set(None);
-            set_outcome.set(None);
-            set_slot.set(String::new());
-        }
+        session.track();
+        refresh();
     });
 
     let fetch = move |_| {
