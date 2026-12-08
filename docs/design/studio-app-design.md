@@ -295,6 +295,8 @@ against the saved job and passes the task and source path to the library. SSH tr
 
 On macOS the workbench can display the product thumbnail from an installed WonderRL app, falling back to the built-in Microduck illustration. The model page opens import and export dialogs from its header. The context action on an ONNX record opens Hub publishing. Advanced export options provide a project picker, checkpoint candidates, W&B input and a motion file. Runtime settings beside the project picker expose SSH and local command overrides. Import accepts a display name and an optional explicit simulation slot. Existing records without a slot retain task-based matching. The export dialog can discover the installed runtime’s tasks and browse checkpoints under a selected project’s logs/rsl_rl directory.
 
+When local export has no registered tasks, it offers the macOS ARM64 CPU runtime. The dialog shows the package size and installation folder before download. Studio resumes a partial transfer in that folder, checks the pinned size and SHA-256 before extraction, and syncs the locked environment offline using the bundled Python and uv. It publishes the project location after probing the environment. The export form then shows the installed tasks and retains the checkpoint and output fields. The same installed project is available to simulation and on the next launch.
+
 The library keeps one JSON record per model. Manual imports register the canonical
 local file path. A repeated path leaves its record intact. Equal bytes at two
 paths can have different names and slots. Removing a linked record preserves

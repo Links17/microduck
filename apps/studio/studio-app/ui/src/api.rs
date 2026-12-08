@@ -653,6 +653,24 @@ struct ProjectArgs {
 pub async fn model_checkpoint_candidates(project: String) -> Result<Vec<String>, UiError> {
     invoke("model_checkpoint_candidates", ProjectArgs { project }).await
 }
+pub async fn export_runtime_folder() -> Result<String, UiError> {
+    invoke_no_args("export_runtime_folder").await
+}
+
+pub async fn export_runtime_progress() -> Result<Option<u8>, UiError> {
+    invoke_no_args("export_runtime_progress").await
+}
+pub async fn export_runtime_pause() -> Result<(), UiError> {
+    invoke_no_args("export_runtime_pause").await
+}
+pub async fn export_runtime_install(location: String) -> Result<Option<String>, UiError> {
+    #[derive(Serialize)]
+    struct Args {
+        location: String,
+    }
+    invoke("export_runtime_install", Args { location }).await
+}
+
 pub async fn model_project_tasks(project: String) -> Result<Vec<String>, UiError> {
     invoke("model_project_tasks", ProjectArgs { project }).await
 }

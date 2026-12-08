@@ -2666,3 +2666,64 @@ button:focus-visible {
 .model-export-dialog details[open] summary::after { transform:rotate(225deg) }
 .model-export-dialog details .field { margin:8px 0 12px }
 .model-project-actions { display:flex; align-items:center; justify-content:space-between }
+.models-panel { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; --radius-sm:9px }
+.dark .models-panel { --muted:#aeaeb2; --border:#3d3d3e }
+.model-dialog .card { box-shadow:none }
+.model-dialog .field select { appearance:none; background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2399999e' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); background-repeat:no-repeat; background-position:right 12px center; padding-right:36px }
+.model-dialog button, .model-detail button { font-family:inherit; font-size:13px; line-height:18px }
+.model-import-dialog .form-actions,.model-export-dialog .form-actions { margin-inline:-22px; padding-inline:16px }
+.model-export-dialog .model-task-note { line-height:16px }
+.model-export-dialog details[open] { padding-bottom:16px }
+.runtime-backdrop { z-index:55; background:rgba(0,0,0,.42) }
+.export-runtime-dialog { width:min(520px,100%); min-height:min(430px,82vh); padding:32px 40px; border-radius:10px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12px; background:var(--surface); box-shadow:0 6px 24px #0003 }
+.export-runtime-dialog h2 { font-size:20px; line-height:26px; margin:8px 0 0; font-weight:700; text-align:center }
+.export-runtime-dialog p { margin:0; color:var(--muted); font-size:12px; line-height:18px }
+.runtime-cloud { width:38px; height:38px; fill:none; stroke:var(--accent); stroke-width:2.3; stroke-linejoin:round; stroke-linecap:round }
+.runtime-location { width:100%; font-size:12px; color:var(--muted); margin:6px 0 }
+.runtime-location > div { display:flex; gap:12px; align-items:center; justify-content:space-between; margin-top:6px }
+.runtime-location > div > span { overflow-wrap:anywhere }
+.export-runtime-dialog button { height:32px; border-radius:8px; padding:0 12px; font:600 13px/18px -apple-system,BlinkMacSystemFont,sans-serif; flex:none }
+.export-runtime-dialog .secondary { background:transparent }
+.export-runtime-dialog .primary { color:white }
+.runtime-location button { display:inline-flex; align-items:center; gap:6px }
+.runtime-location svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.7 }
+.export-runtime-dialog progress { appearance:none; width:100%; height:5px; border:0; border-radius:5px; overflow:hidden; accent-color:var(--accent) }
+.export-runtime-dialog progress::-webkit-progress-bar { background:var(--surface-2) }
+.export-runtime-dialog progress::-webkit-progress-value { background:var(--accent) }
+.runtime-backdrop { background:rgba(0,0,0,.33) }
+.export-runtime-dialog:not(:has(progress)) .runtime-location { margin-bottom:-4px }
+.export-runtime-dialog:has(progress) .runtime-location { margin-top:-2px }
+.runtime-cloud { transform:translateY(-2px) scale(1.12) }
+.export-runtime-dialog progress:indeterminate { background:linear-gradient(to right,var(--surface-2) 0 35%,var(--accent) 35% 65%,var(--surface-2) 65% 100%); background-size:250% 100%; animation:runtime-progress 1.4s ease-in-out infinite alternate }
+.export-runtime-dialog progress:indeterminate::-webkit-progress-bar { background:transparent }
+@keyframes runtime-progress { from { background-position:left } to { background-position:right } }
+@media (prefers-reduced-motion: reduce) { .export-runtime-dialog progress:indeterminate { animation:none; background-position:center } }
+.export-task-field { position:relative }
+.export-task-field select:disabled { opacity:1 }
+.task-menu-dismiss { position:fixed; inset:0; z-index:2; border:0; background:transparent; cursor:default }
+.export-task-menu { position:absolute; top:calc(100% + 4px); left:0; right:0; z-index:3; border:1px solid var(--border); border-radius:12px; background:var(--surface); box-shadow:0 4px 16px #0003; padding:4px; max-height:256px; overflow:auto }
+.export-task-menu button { display:block; width:100%; min-height:34px; padding:0 8px; border:0; border-radius:6px; background:transparent; color:var(--text); text-align:left; font-family:inherit; font-weight:600; cursor:pointer }
+.export-task-menu button:hover,.export-task-menu button:focus-visible { background:var(--surface-2) }
+.model-export-dialog .export-task-info { margin-top:-10px; padding:0 }
+.export-task-info p { color:var(--muted); margin:8px 0; font-size:13px }
+.models-panel { font-family:"SF Pro Text",-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif }
+.dark .model-list-item .model-row.active { background:#4e3f31; box-shadow:inset 0 0 0 .5px var(--accent) }
+.model-list-item .model-hash { font-size:12px }
+.model-search svg { width:24px; height:24px; top:5px; stroke-width:2.2 }
+.model-detail h2 { letter-spacing:0 }
+.model-detail .session-facts > div { column-gap:0 }
+.model-detail details { margin-top:8px }
+.model-detail summary { margin-bottom:7px }
+.model-detail details p { font-size:14px }
+.model-detail details > .ghost { border-color:transparent; background:transparent; padding:5px 16px }
+.model-detail > .form-actions button { padding-inline:13px }
+.model-select { position:relative }
+.model-select select { width:100% }
+.model-select select[aria-expanded=true] { border-color:var(--accent) }
+.frame:has(.models-panel) { padding-top:10px; gap:10px }
+.frame:has(.models-panel) > .rail { width:232px; padding-inline:16px }
+.frame:has(.models-panel) > :is(.rail,.stage) { box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--text) 9%,transparent) }
+.stage > .models-panel { padding-top:26px }
+.model-detail h2 { margin-bottom:12px }
+.model-detail .form-actions { padding-top:7px }
+.model-detail .form-actions .primary,.model-toolbar .primary,.model-dialog .form-actions .primary { margin-top:0 }

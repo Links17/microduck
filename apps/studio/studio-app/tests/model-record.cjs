@@ -24,9 +24,24 @@ async function run() {
     page.setDefaultTimeout(10000);
     await page.addInitScript(() => {
       const model={id:"one",sha256:"a".repeat(64),kind:"checkpoint",name:"Walking policy",file:"walk.pt",bytes:4,origin:"imported",source:"/tmp/walk.pt",importedAt:1};
-      window.__TAURI__={event:{listen:async()=>()=>{}},core:{invoke:async(command)=>{
+      let attempts=0, pauseDownload;
+      function assertInstallLocation(location) {
+        if(location!=="/custom/runtime") throw {code:3002,message:"unexpected installation location"};
+      }
+      window.__TAURI__={event:{listen:async()=>()=>{}},core:{invoke:async(command,args)=>{
         if(command==="product_thumbnail") return "data:image/png;base64,iVBORw0KGgo=";
         if(command==="models_list") return [model, {...model,id:"two",kind:"onnx",name:"walking.onnx",file:"walking.onnx"}];
+        if(command==="export_runtime_folder") return "/mac/runtimes";
+        if(command==="model_choose_file") return "/custom/runtime";
+        if(command==="export_runtime_progress") return 27;
+        if(command==="export_runtime_pause") { pauseDownload(null); return null; }
+        if(command==="export_runtime_install") {
+          assertInstallLocation(args.location);
+          if(++attempts===1) return new Promise(resolve=>{pauseDownload=resolve;});
+          if(attempts===2) throw {code:3002,message:"transfer interrupted"};
+          return "/custom/runtime/project";
+        }
+        if(command==="model_project_tasks") return args.project==="/custom/runtime/project" ? ["Walk","Mjlab-Velocity-Flat-Wonderduck"] : [];
         if(command==="model_path") return model.source;
         if(command==="viewer_defaults") return {project:"/project"};
         return [];
@@ -62,11 +77,34 @@ async function run() {
       await dialog.locator(".ghost").click();
     }
     await page.locator(".model-toolbar button").last().click();
+    await dialog.locator(".model-select select").click();
+    assert.equal(await dialog.getByRole("listbox").getByRole("option").count(),7);
+    await dialog.getByRole("listbox").getByRole("option").nth(1).click();
+    assert.equal(await dialog.locator(".model-select select").inputValue(),"0");
     await dialog.locator("button[type=submit]").click();
     await dialog.locator(".model-import-toast").waitFor();
     assert.match(await dialog.locator(".model-import-toast").innerText(), /绝对路径|absolute path/i);
     await dialog.locator(".form-actions .ghost").click();
     await page.locator(".model-toolbar button").first().click();
+    await dialog.locator("button[type=submit]").click();
+    const prepare=page.locator(".export-runtime-dialog");
+    await prepare.waitFor();
+    assert.match(await prepare.innerText(),/1.53 GB/);
+    await prepare.locator("button").last().click();
+    await dialog.locator("button[type=submit]").click();
+    await prepare.locator("button").first().click();
+    await prepare.locator("button").nth(1).click();
+    await prepare.getByRole("status").filter({hasText:/27%/}).waitFor();
+    await prepare.getByRole("button",{name:/暂停下载|Pause download/i}).click();
+    await prepare.getByRole("button",{name:/继续下载|Resume download/i}).click();
+    assert.match(await prepare.getByRole("alert").innerText(),/3002/);
+    await prepare.getByRole("button",{name:/安装并继续|Install and continue/i}).click();
+    await prepare.waitFor({state:"hidden"});
+    await page.waitForFunction(()=>Array.from(document.querySelectorAll(".model-export-dialog select option")).some(o=>o.value==="Walk"));
+    await dialog.locator(".export-task-field select").click();
+    await dialog.getByRole("option",{name:/行走|Walking/}).filter({visible:true}).click();
+    await dialog.locator(".export-task-info summary").click();
+    assert.match(await dialog.locator(".export-task-info").innerText(),/前进、侧移与转向|sideways/);
     await dialog.locator("summary").last().click();
     const settings=dialog.locator(".model-project-actions button").last();
     assert.equal(await settings.getAttribute("aria-expanded"),"false");
