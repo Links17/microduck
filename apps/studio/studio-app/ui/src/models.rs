@@ -372,16 +372,16 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) ->
     };
 
     view! {
-            <section class="panel">
+            <section class="panel models-panel">
                 <div class="model-toolbar">
                     <h1>{move || sheet.get().name}</h1>
-                    <button class="secondary" on:click=move |_| open(ModelDialog::Export)>{move || copy.get().export_title}</button>
-                    <button class="primary" on:click=move |_| open(ModelDialog::Import)>{move || copy.get().import_title}</button>
+                    <button class="secondary" on:click=move |_| open(ModelDialog::Export)><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h9l4 4v12H6v-5m5-8 3 3-3 3m-7-3h10"/></svg>{move || copy.get().export_title}</button>
+                    <button class="primary" on:click=move |_| open(ModelDialog::Import)><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>{move || copy.get().import_title}</button>
                 </div>
                 <div class="model-columns">
-                    <div class="card connect-form">
-                        <label class="field">
-
+                    <div class="card model-sidebar">
+                        <label class="field model-search">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
                             <input
                                 type="text"
                                 prop:value=move || query.get()
@@ -400,7 +400,7 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) ->
                                 .collect();
                             if visible.is_empty() {
                                 let message = if records.get().is_empty() { locale.get().pick("暂无模型","No models") } else { text.no_results };
-                                return view! { <p class="note">{message}</p> }.into_any();
+                                return view! { <p class="model-list-empty">{message}</p> }.into_any();
                             }
                             view! {
                                 <div class="model-list">
@@ -505,7 +505,7 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) ->
                                 }.into_any()
                             }
                             None => view! {
-                                <div class="model-empty"><strong>{move || locale.get().pick("暂无模型","No models")}</strong><p>{move || locale.get().pick("导入检查点或 ONNX 模型。","Import a checkpoint or an ONNX model.")}</p></div>
+                                <div class="model-empty">{crate::app::panel_icon(Panel::Models)}<strong>{move || locale.get().pick("暂无模型","No models")}</strong><p>{move || locale.get().pick("导入检查点或 ONNX 模型。","Import a checkpoint or an ONNX model.")}</p></div>
                             }.into_any(),
                         }}
                     </aside>

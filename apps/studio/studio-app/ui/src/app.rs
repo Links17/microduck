@@ -19,7 +19,7 @@ use crate::simulate::SimulatePanel;
 use crate::theme::Theme;
 use crate::train::TrainPanel;
 
-fn panel_icon(panel: Panel) -> impl IntoView {
+pub(crate) fn panel_icon(panel: Panel) -> impl IntoView {
     match panel {
         Panel::Train => view! {
             <svg viewBox="0 0 24 24" aria-hidden="true">

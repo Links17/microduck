@@ -2513,7 +2513,7 @@ button:focus-visible {
 
 .model-toolbar { display:flex; align-items:center; gap:10px }
 .model-toolbar h1 { margin:0 auto 0 0 }
-.model-columns { display:grid; grid-template-columns:minmax(220px, 25%) 1fr; gap:20px; flex:1; min-height:65vh }
+.model-columns { display:grid; grid-template-columns:240px minmax(0,1fr); gap:12px; flex:1; min-height:0 }
 .model-detail { min-width:0; position:relative; padding:16px }
 .model-empty { height:100%; display:flex; flex-direction:column; justify-content:center; align-items:center; color:var(--muted) }
 .model-empty p { margin:6px 0 }
@@ -2522,3 +2522,27 @@ button:focus-visible {
 .model-dialog form { display:grid; gap:12px }
 .model-dialog .card { border:0; background:transparent; padding:0 }
 .model-dialog .card-head { padding-right:30px }
+
+.stage > .models-panel {
+  width: 100%;
+  gap: 24px;
+  padding: 24px;
+}
+.model-toolbar { height: 40px; flex: none }
+.model-toolbar h1 { font-size: 28px }
+.model-toolbar button { height: 32px; padding: 0 12px; border-radius: 8px }
+.model-sidebar { padding: 12px; border-radius: 12px; gap: 0; box-shadow: none; min-height: 0 }
+.model-search { position: relative; flex: none }
+.model-search input { height: 34px; padding: 0 10px 0 40px; background: var(--surface-2) }
+.model-search svg, .model-empty svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
+.model-search svg { position: absolute; top: 7px; left: 12px; width: 20px; height: 20px }
+.model-list-empty { flex: 1; margin: 0; display: grid; place-items: center; color: var(--muted); font-size: 14px }
+.model-empty svg { width: 32px; height: 32px; margin-bottom: 8px }
+.model-empty strong { color: var(--text); font-size: 16px }
+.model-empty p { font-size: 13px; margin: 4px 0 0 }
+
+.model-toolbar button { display: inline-flex; align-items: center; justify-content: center; gap: 6px }
+.model-toolbar .primary { color: #fff; min-width: 100px }
+.model-toolbar .secondary { min-width: 116px; background: transparent }
+.model-toolbar svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
+.frame:has(.models-panel) .rail-head { height: 98px }
