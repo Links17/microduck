@@ -572,8 +572,7 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) ->
                     </div></div>
                 })}
                 {move || (dialog.get()==Some(ModelDialog::Export)).then(|| view! {
-                    <div class="modal-backdrop model-backdrop"><div role="dialog" aria-modal="true" aria-label=move || copy.get().export_title class="modal-panel model-dialog">
-                        <button type="button" class="modal-close" aria-label=move || copy.get().cancel on:click=move |_| set_dialog.set(None)>"×"</button>
+                    <div class="modal-backdrop model-backdrop"><div role="dialog" aria-modal="true" aria-label=move || copy.get().export_title class="modal-panel model-dialog model-export-dialog">
                     <form class="card connect-form" on:submit=move |event: leptos::ev::SubmitEvent| {
                         event.prevent_default();
                         export(());
@@ -582,15 +581,15 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) ->
                             <h2>{move || copy.get().export_title}</h2>
                         </div>
                         <div class="fields train-fields">
-                            <label class="field">
-                                <span>{move || copy.get().checkpoint}</span>
+                            <label class="field model-file-picker">
+                                <span>{move || locale.get().pick("本地 checkpoint","Local checkpoint")}</span>
                                 <input
                                     type="text"
                                     prop:value=move || checkpoint.get()
-                                    placeholder=move || copy.get().checkpoint_hint
+                                    placeholder=move || locale.get().pick("选择 .pt 文件","Choose a .pt file")
                                     on:input=move |event| set_checkpoint.set(event_target_value(&event))
                                 />
-                            <button type="button" class="ghost" disabled=move || remote.get() on:click=move |_| browse(ModelFileChoice::Checkpoint,set_checkpoint)>{move || locale.get().pick("浏览","Browse")}</button>
+                            <button type="button" class="folder-picker" aria-label=move || locale.get().pick("浏览","Browse") disabled=move || remote.get() on:click=move |_| browse(ModelFileChoice::Checkpoint,set_checkpoint)>{folder_icon()}</button>
                             </label>
                             <label class="field"><span>{move || copy.get().task}</span>
                                 {move || if tasks.get().is_empty() || remote.get() {
@@ -609,9 +608,9 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) ->
                                 }}
                             </label>
                             <details><summary>{move || locale.get().pick("任务详情","Task details")}</summary><p>{move || task.get()}</p></details>
-                            <label class="field"><span>{move || locale.get().pick("保存位置", "Save location")}</span>
-                                <input type="text" placeholder="/path/to/policy.onnx" prop:value=move || output.get() on:input=move |ev| set_output.set(event_target_value(&ev)) />
-                            <button type="button" class="ghost" on:click=move |_| browse(ModelFileChoice::SaveOnnx,set_output)>{move || locale.get().pick("浏览","Browse")}</button>
+                            <label class="field model-file-picker"><span>{move || locale.get().pick("保存位置", "Save location")}</span>
+                                <input type="text" placeholder=move || locale.get().pick("选择 .onnx 文件的保存位置","Choose where to save the .onnx file") prop:value=move || output.get() on:input=move |ev| set_output.set(event_target_value(&ev)) />
+                            <button type="button" class="folder-picker" aria-label=move || locale.get().pick("浏览","Browse") on:click=move |_| browse(ModelFileChoice::SaveOnnx,set_output)>{folder_icon()}</button>
                             </label>
                             <details><summary>{move || locale.get().pick("高级选项", "Advanced options")}</summary>
                             <div class="chips">

@@ -2549,15 +2549,15 @@ button:focus-visible {
 
 /* Keep fixed dialogs relative to the window after the panel entry animation. */
 .stage > .models-panel { animation-fill-mode: backwards }
-.model-backdrop { background: rgba(0,0,0,.28); backdrop-filter: blur(12px) }
+.model-backdrop { background: rgba(0,0,0,.25); backdrop-filter: blur(18px) }
 .model-dialog { background: var(--surface); border-radius: 10px }
 .model-import-dialog { width: min(510px,100%); padding: 20px 22px 14px }
 .model-import-dialog h2 { font-size: 18px; margin: 0 0 18px }
 .model-import-dialog form { gap: 10px }
-.model-import-dialog .field { gap: 6px }
-.model-import-dialog .field > span { font-size: 12px; letter-spacing: 0; text-transform: none }
-.model-import-dialog .field input, .model-import-dialog .field select { height: 35px; border-radius: 8px; background: var(--surface-2); padding: 0 12px }
-.model-import-dialog .field select { height: 40px }
+:is(.model-import-dialog,.model-export-dialog) .field { gap: 6px }
+:is(.model-import-dialog,.model-export-dialog) .field > span { font-size: 12px; letter-spacing: 0; text-transform: none }
+:is(.model-import-dialog,.model-export-dialog) .field input, :is(.model-import-dialog,.model-export-dialog) .field select { height: 35px; border-radius: 8px; background: var(--surface-2); padding: 0 12px }
+:is(.model-import-dialog,.model-export-dialog) .field select { height: 40px }
 .model-file-picker { position: relative }
 .model-file-picker input { padding-right: 44px !important }
 .folder-picker { position: absolute; right: 2px; bottom: 2px; width: 38px; height: 31px; display: grid; place-items: center; border: 0; background: transparent; color: var(--muted); cursor: pointer }
@@ -2568,3 +2568,9 @@ button:focus-visible {
 .model-dialog .form-actions button { height: 32px; padding: 0 14px; border-radius: 8px }
 .model-dialog .form-actions .ghost { border-color: transparent; background: transparent }
 .model-dialog .form-actions .primary { color: white }
+
+.model-export-dialog { width: min(550px,100%); padding: 20px 22px 14px }
+.model-export-dialog h2 { font-size: 18px; margin: 0 }
+.model-export-dialog .card-head { padding: 0 }
+.model-export-dialog .fields { gap: 12px }
+.model-export-dialog details > summary { padding: 8px 0; cursor: pointer }
