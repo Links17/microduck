@@ -42,14 +42,20 @@ the one `cargo check -p studio-app` checks.
 ## Run
 
 ```bash
+# The desktop window, one command: Trunk and the debug shell together.
+make -C apps/studio dev           # from the repository root
+
 # Frontend only, in a browser.
 trunk serve                       # http://localhost:1420
 
-# The desktop window. Tauri starts `trunk serve` first.
+# The desktop window, when the Tauri CLI is installed.
 cargo tauri dev
 ```
 
-Both commands run from `apps/studio/studio-app`.
+`make dev` lives in `apps/studio/Makefile`. It starts `trunk serve` from this
+folder, waits for `http://localhost:1420`, then runs the debug `studio-app`
+binary, which loads that URL through `devUrl`; closing the window or Ctrl-C
+stops both. The other two commands run from `apps/studio/studio-app`.
 
 ## Package (macOS)
 
