@@ -7673,6 +7673,7 @@ version = "0.12.0"
 dependencies = [
  "fs2",
  "libc",
+ "security-framework",
  "serde",
  "serde_json",
  "sha2 0.11.0",

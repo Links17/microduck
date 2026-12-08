@@ -69,6 +69,7 @@ pub fn run() {
             commands::inspect_model,
             commands::start_recording,
             commands::stop_recording,
+            commands::training_connect,
             commands::training_tasks,
             commands::training_start,
             commands::training_stop,

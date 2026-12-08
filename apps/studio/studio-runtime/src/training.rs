@@ -119,12 +119,7 @@ impl TrainingSpec {
                         .join(" ")
                 );
                 LaunchSpec::new("ssh")
-                    .arg("-o")
-                    .arg("BatchMode=yes")
-                    .arg("-o")
-                    .arg("ConnectTimeout=15")
-                    .arg("--")
-                    .arg(host)
+                    .args(crate::training_ssh::args(host))
                     .arg(remote)
             }
         }
@@ -243,7 +238,7 @@ pub fn list_tasks(target: &TrainingTarget) -> Result<Vec<String>> {
             .current_dir(root)
             .output(),
         TrainingTarget::Ssh { host, root } => Command::new("ssh")
-            .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "--", host])
+            .args(crate::training_ssh::args(host))
             .arg(format!("cd {} && uv run list-envs", quote(root)))
             .output(),
     }
@@ -555,7 +550,7 @@ fn stage_checkpoint(target: &TrainingTarget, file: &Path) -> Result<String> {
 
 fn ssh_command(host: &str) -> Command {
     let mut cmd = Command::new("ssh");
-    cmd.args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "--", host]);
+    cmd.args(crate::training_ssh::args(host));
     cmd
 }
 
@@ -782,10 +777,12 @@ fn positive(field: &str, value: u64, maximum: u64) -> Result<()> {
 }
 
 fn host_name(host: &str) -> Result<()> {
-    let valid = !host.is_empty()
-        && !host.starts_with('-')
-        && host.chars().all(|character| {
-            character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.' | '@' | ':')
+    let name = host.strip_prefix("ssh://").unwrap_or(host);
+    let valid = !name.is_empty()
+        && !name.starts_with('-')
+        && name.chars().all(|character| {
+            character.is_ascii_alphanumeric()
+                || matches!(character, '-' | '_' | '.' | '@' | ':' | '[' | ']')
         });
     if valid {
         Ok(())

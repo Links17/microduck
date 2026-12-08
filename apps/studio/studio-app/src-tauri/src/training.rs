@@ -30,6 +30,7 @@ const LOG_LINES: usize = 400;
 pub enum TrainingPhase {
     #[default]
     Running,
+    Completed,
     Stopped,
     Failed,
     Interrupted,
@@ -200,7 +201,7 @@ impl TrainingState {
         if running.record.phase == TrainingPhase::Running {
             match status {
                 studio_runtime::Status::Stopped => {
-                    self.finish(running, TrainingPhase::Stopped);
+                    self.finish(running, TrainingPhase::Completed);
                 }
                 studio_runtime::Status::Failed => {
                     self.finish(running, TrainingPhase::Failed);
@@ -491,7 +492,7 @@ sleep 30
         let result = training.job(&job.record.id).unwrap();
         assert_eq!(
             result.record.phase,
-            TrainingPhase::Stopped,
+            TrainingPhase::Completed,
             "{:?}",
             result.logs
         );

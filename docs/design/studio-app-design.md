@@ -250,6 +250,14 @@ accepts mjlab's row-count exit status and keeps the rows for this robot.
 Local training on macOS uses the CPU. SSH training uses the remote host's
 device configuration.
 
+The training page lists runs and filters them by task, run name and status.
+The selected run owns the progress, logs and checkpoint actions in the detail pane.
+New training opens the SSH connection dialog. The local entry and a checkpoint
+handoff from Models open the configuration form for the local runtime.
+On macOS, opting to remember a cloud password stores it in Keychain. SSH
+commands reuse an authenticated control socket for the selected endpoint.
+A clean process exit marks a run completed. An explicit stop marks it stopped.
+
 A request becomes one never-restarting supervised process
 (`Supervisor::process`, `max_restarts: 0` — a crashed training run is a result,
 not a sidecar to revive):

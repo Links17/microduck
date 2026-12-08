@@ -606,12 +606,7 @@ fn export_input_command(
                     .join(" "),
             );
             Ok(LaunchSpec::new("ssh")
-                .arg("-o")
-                .arg("BatchMode=yes")
-                .arg("-o")
-                .arg("ConnectTimeout=15")
-                .arg("--")
-                .arg(host)
+                .args(crate::training_ssh::args(host))
                 .arg(remote))
         }
     }
@@ -821,7 +816,7 @@ fn tail_of(text: &str) -> String {
 /// Read a remote file with `ssh cat`, quoting the path for the remote shell.
 fn fetch_remote(host: &str, remote: &str, local: &Path) -> Result<()> {
     let output = Command::new("ssh")
-        .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", host, "--"])
+        .args(crate::training_ssh::args(host))
         .arg(format!("cat {}", quote(remote)))
         .output()
         .map_err(|error| {

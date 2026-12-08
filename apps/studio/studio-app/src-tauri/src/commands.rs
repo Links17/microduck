@@ -436,6 +436,20 @@ pub async fn model_publish(
 }
 
 #[tauri::command]
+pub async fn training_connect(
+    address: String,
+    port: u16,
+    user: String,
+    password: String,
+    remember: bool,
+) -> Result<String, CommandError> {
+    blocking(move || {
+        studio_runtime::training_ssh::connect(&address, port, &user, password, remember)
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn training_tasks(
     state: State<'_, TrainingState>,
     target: TrainingTarget,

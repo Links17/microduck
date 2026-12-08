@@ -334,6 +334,7 @@ pub struct TrainText {
     pub details: &'static str,
     pub open: &'static str,
     pub invalid: &'static str,
+    pub completed: &'static str,
 }
 
 /// The title bar's local profile.
@@ -771,6 +772,7 @@ const ZH: Catalog = Catalog {
         twin_hint: "启动 duck-body + robotd --sim，用于验证部署链路。",
     },
     train: TrainText {
+        completed: "已完成",
         target: "训练目标",
         local: "本机",
         ssh: "SSH",
@@ -797,9 +799,9 @@ const ZH: Catalog = Catalog {
         status: "训练状态",
         idle: "开始一次训练后，状态会出现在这里。",
         running: "运行中",
-        stopped: "已结束",
-        failed: "失败",
-        interrupted: "已中断",
+        stopped: "已停止",
+        failed: "训练失败",
+        interrupted: "历史状态不可恢复",
         iteration: "迭代",
         reward: "平均奖励",
         episode_length: "平均回合长度",
@@ -1227,6 +1229,7 @@ const EN: Catalog = Catalog {
         twin_hint: "Starts duck-body + robotd --sim to check the deploy path.",
     },
     train: TrainText {
+        completed: "Completed",
         target: "Target",
         local: "This machine",
         ssh: "SSH",
@@ -1253,7 +1256,7 @@ const EN: Catalog = Catalog {
         status: "Training status",
         idle: "Start a run and its state appears here.",
         running: "Running",
-        stopped: "Finished",
+        stopped: "Stopped",
         failed: "Failed",
         interrupted: "Interrupted",
         iteration: "Iteration",

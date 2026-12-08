@@ -339,6 +339,7 @@ pub struct TrainingRequest {
 pub enum TrainingPhase {
     #[default]
     Running,
+    Completed,
     Stopped,
     Failed,
     Interrupted,
@@ -417,6 +418,18 @@ struct TrainingStartArgs {
 #[derive(Serialize)]
 struct TrainingJobArgs {
     id: String,
+}
+
+#[derive(Serialize)]
+pub struct CloudConnection {
+    pub address: String,
+    pub port: u16,
+    pub user: String,
+    pub password: String,
+    pub remember: bool,
+}
+pub async fn training_connect(request: CloudConnection) -> Result<String, UiError> {
+    invoke("training_connect", request).await
 }
 
 pub async fn training_tasks(target: TrainingTarget) -> Result<Vec<String>, UiError> {

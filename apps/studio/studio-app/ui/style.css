@@ -2574,3 +2574,37 @@ button:focus-visible {
 .model-export-dialog .card-head { padding: 0 }
 .model-export-dialog .fields { gap: 12px }
 .model-export-dialog details > summary { padding: 8px 0; cursor: pointer }
+
+.train-sidebar { gap: 8px; overflow: hidden }
+.train-sidebar > strong { font-size: 14px; color: var(--muted); font-weight: 600 }
+.train-sidebar > select, .cloud-dialog input:not([type=checkbox]) {
+  height: 34px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface-2); color: var(--text); padding: 0 12px; font: inherit; font-size: 14px;
+}
+.train-sidebar .history { overflow-y:auto; padding:0; margin:0 }
+.train-sidebar .history-row { display:block; padding:0; border:0 }
+.train-sidebar .model-row { width:100%; text-align:left; overflow-wrap:anywhere }
+.train-detail { min-width:0; min-height:0; overflow:auto; padding:16px }
+.train-detail > .card-head { margin-top:16px }
+.training-panel .model-toolbar .primary { gap:5px }
+.cloud-dialog { width:min(482px,100%); border-radius:10px; background:var(--surface); padding:20px 22px 12px; box-shadow:0 6px 20px #0003 }
+.cloud-dialog header,.train-config .card-head { display:flex; justify-content:space-between; align-items:center }
+.cloud-dialog h2,.train-config h2 { font-size:18px; margin:0 }
+.train-close,.cloud-options button { color:var(--muted); background:transparent; border:0; cursor:pointer }
+.train-close { width:30px;height:30px;font-size:21px }
+.cloud-dialog header { margin-bottom:16px }
+.cloud-dialog > label { display:grid; align-items:center; grid-template-columns:106px 1fr; column-gap:12px; margin-bottom:9px; color:var(--muted); font-size:14px }
+.cloud-dialog input:not([type=checkbox]) { min-width:0;width:100% }
+.cloud-options { display:flex; align-items:center; justify-content:space-between; margin:10px 0; height:26px; font-size:13px;color:var(--muted) }
+.cloud-options label { display:flex; align-items:center; gap:8px }
+.cloud-options input { accent-color:var(--accent); width:18px;height:18px;margin:0 }
+.cloud-error { min-height:48px; color:var(--danger); font-size:13px; overflow-wrap:anywhere }
+.cloud-dialog footer { border-top:1px solid var(--border); margin:0 -22px; padding:12px 14px 0; display:flex;gap:8px;justify-content:flex-end }
+.cloud-dialog footer button { height:32px; min-width:70px; padding:0 14px }
+.cloud-dialog footer .primary { color:white; min-width:82px }
+.train-config { width:min(550px,100%); background:var(--surface) }
+.train-config .card-head { padding:0 }
+.cloud-dialog input:focus-visible, .train-sidebar select:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 0;
+}
+.cloud-dialog .cloud-error { color: #e15a4f }

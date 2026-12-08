@@ -14,7 +14,7 @@ use studio_core::Locale;
 
 use crate::api::{
     self, CurvePoint, JobView, TrainingPhase, TrainingProgress, TrainingRecord, TrainingRequest,
-    TrainingResume, TrainingStatus, TrainingTarget, TrainingView,
+    TrainingResume, TrainingStatus, TrainingTarget,
 };
 use crate::copy::{TrainText, catalog};
 use crate::panel::Panel;
@@ -24,6 +24,7 @@ fn phase_label(phase: TrainingPhase, text: &TrainText) -> &'static str {
     match phase {
         TrainingPhase::Running => text.running,
         TrainingPhase::Stopped => text.stopped,
+        TrainingPhase::Completed => text.completed,
         TrainingPhase::Failed => text.failed,
         TrainingPhase::Interrupted => text.interrupted,
     }
@@ -179,6 +180,10 @@ fn checkpoints_view(
 #[component]
 pub fn TrainPanel(locale: ReadSignal<Locale>) -> impl IntoView {
     let copy = Memo::new(move |_| catalog(locale.get()).train);
+    let (dialog, set_dialog) = signal(None::<TrainDialog>);
+    let (query, set_query) = signal(String::new());
+    let (filter, set_filter) = signal(String::new());
+    let (selected_id, set_selected_id) = signal(None::<String>);
     let sheet = Memo::new(move |_| catalog(locale.get()).panels[Panel::Train.index()]);
 
     let importing = RwSignal::new(false);
@@ -190,7 +195,7 @@ pub fn TrainPanel(locale: ReadSignal<Locale>) -> impl IntoView {
     let (tasks, set_tasks) = signal(Vec::<String>::new());
     let (task, set_task) = signal(String::new());
     let (iterations, set_iterations) = signal("300".to_owned());
-    let (num_envs, set_num_envs) = signal("4096".to_owned());
+    let (num_envs, set_num_envs) = signal("1".to_owned());
     let (seed, set_seed) = signal("42".to_owned());
     let (save_interval, set_save_interval) = signal("50".to_owned());
     let (resume_run, set_resume_run) = signal(String::new());
@@ -202,8 +207,42 @@ pub fn TrainPanel(locale: ReadSignal<Locale>) -> impl IntoView {
     let (busy, set_busy) = signal(false);
     let (error, set_error) = signal(Option::<String>::None);
 
+    let read_tasks = move || {
+        if busy.get() {
+            return;
+        }
+        set_error.set(None);
+        let target = target_of(remote.get(), &uv.get(), &root.get(), &host.get());
+        spawn_local(async move {
+            let result = api::training_tasks(target.clone()).await;
+            if target
+                != target_of(
+                    remote.get_untracked(),
+                    &uv.get_untracked(),
+                    &root.get_untracked(),
+                    &host.get_untracked(),
+                )
+                || dialog.get_untracked() != Some(TrainDialog::Configure)
+            {
+                return;
+            }
+            match result {
+                Ok(list) => {
+                    if (task.get().is_empty() || !list.contains(&task.get()))
+                        && let Some(first) = list.first()
+                    {
+                        set_task.set(first.clone());
+                    }
+                    set_tasks.set(list);
+                }
+                Err(failure) => set_error.set(Some(failure.coded())),
+            }
+        });
+    };
+
     let (library_path, set_library_path) = signal(None::<String>);
     if let Some(model) = crate::panel::take_model() {
+        set_dialog.set(Some(TrainDialog::Configure));
         if let Some(id) = model.task {
             set_tasks.set(vec![id.clone()]);
             set_task.set(id);
@@ -220,12 +259,33 @@ pub fn TrainPanel(locale: ReadSignal<Locale>) -> impl IntoView {
                 && let Some(project) = defaults.project
             {
                 set_root.set(project);
+                read_tasks();
             }
         });
     }
+    let open_details = move |id: String| {
+        set_selected_id.set(Some(id.clone()));
+        set_details.set(None);
+        spawn_local(async move {
+            match api::training_job(id.clone()).await {
+                Ok(view) if selected_id.get_untracked().as_ref() == Some(&id) => {
+                    set_details.set(Some(view))
+                }
+                Err(e) if selected_id.get_untracked().as_ref() == Some(&id) => {
+                    set_error.set(Some(e.coded()))
+                }
+                _ => (),
+            }
+        });
+    };
     let load_history = move || {
         spawn_local(async move {
             if let Ok(records) = api::training_history().await {
+                if selected_id.get_untracked().is_none()
+                    && let Some(first) = records.first()
+                {
+                    open_details(first.id.clone());
+                }
                 set_history.set(records);
             }
         });
@@ -241,6 +301,20 @@ pub fn TrainPanel(locale: ReadSignal<Locale>) -> impl IntoView {
                 if let Ok(next) = api::training_status().await
                     && next.view.is_some()
                 {
+                    if let Some(v) = &next.view
+                        && history.with_untracked(|rows| {
+                            rows.iter()
+                                .find(|r| r.id == v.record.id)
+                                .is_none_or(|r| r.phase != v.record.phase)
+                        })
+                    {
+                        load_history();
+                        if !next.running
+                            && selected_id.get_untracked().as_ref() == Some(&v.record.id)
+                        {
+                            open_details(v.record.id.clone());
+                        }
+                    }
                     set_status.set(Some(next));
                 }
             });
@@ -252,27 +326,6 @@ pub fn TrainPanel(locale: ReadSignal<Locale>) -> impl IntoView {
             handle.clear();
         }
     });
-
-    let read_tasks = move |_| {
-        if busy.get() {
-            return;
-        }
-        set_error.set(None);
-        let target = target_of(remote.get(), &uv.get(), &root.get(), &host.get());
-        spawn_local(async move {
-            match api::training_tasks(target).await {
-                Ok(list) => {
-                    if (task.get().is_empty() || !list.contains(&task.get()))
-                        && let Some(first) = list.first()
-                    {
-                        set_task.set(first.clone());
-                    }
-                    set_tasks.set(list);
-                }
-                Err(failure) => set_error.set(Some(failure.coded())),
-            }
-        });
-    };
 
     let start = move |_| {
         if busy.get() {
@@ -320,6 +373,8 @@ pub fn TrainPanel(locale: ReadSignal<Locale>) -> impl IntoView {
         spawn_local(async move {
             match api::training_start(request).await {
                 Ok(view) => {
+                    set_selected_id.set(Some(view.record.id.clone()));
+                    set_dialog.set(None);
                     set_status.set(Some(TrainingStatus {
                         running: true,
                         view: Some(view),
@@ -346,6 +401,7 @@ pub fn TrainPanel(locale: ReadSignal<Locale>) -> impl IntoView {
             match api::training_stop().await {
                 Ok(view) => {
                     if let Some(view) = view {
+                        open_details(view.record.id.clone());
                         set_status.set(Some(TrainingStatus {
                             running: false,
                             view: Some(view),
@@ -370,51 +426,179 @@ pub fn TrainPanel(locale: ReadSignal<Locale>) -> impl IntoView {
         });
     };
 
-    let open_details = move |id: String| {
+    let (address, set_address) = signal(String::new());
+    let (port, set_port) = signal("22".to_owned());
+    let (user, set_user) = signal(String::new());
+    let (password, set_password) = signal(String::new());
+    let (remember, set_remember) = signal(true);
+    let close = move || {
+        set_dialog.set(None);
+        set_password.set(String::new());
+        set_error.set(None);
+    };
+    let local = move || {
+        set_remote.set(false);
+        set_num_envs.set("1".to_owned());
+        set_tasks.set(Vec::new());
+        set_task.set(String::new());
+        set_error.set(None);
+        set_password.set(String::new());
+        set_dialog.set(Some(TrainDialog::Configure));
         spawn_local(async move {
-            match api::training_job(id).await {
-                Ok(view) => set_details.set(Some(view)),
-                Err(failure) => set_error.set(Some(failure.coded())),
+            if let Ok(defaults) = api::viewer_defaults().await
+                && let Some(project) = defaults.project
+                && !remote.get_untracked()
+            {
+                set_root.set(project);
+                read_tasks();
             }
         });
     };
-
+    let escape = move |event: leptos::ev::KeyboardEvent| {
+        if event.key() == "Escape" && !busy.get_untracked() {
+            close();
+        }
+    };
+    let connect = move || {
+        if busy.get_untracked() {
+            return;
+        }
+        if address.get().trim().is_empty() || user.get().trim().is_empty() {
+            set_error.set(Some(
+                locale
+                    .get()
+                    .pick(
+                        "请填写服务器地址、用户名和密码。",
+                        "Enter the server address, username and password.",
+                    )
+                    .into(),
+            ));
+            return;
+        }
+        let Some(port) = port.get().parse::<u16>().ok().filter(|p| *p > 0) else {
+            set_error.set(Some(
+                locale
+                    .get()
+                    .pick("SSH 端口无效。", "Invalid SSH port.")
+                    .into(),
+            ));
+            return;
+        };
+        set_error.set(None);
+        set_busy.set(true);
+        let request = api::CloudConnection {
+            address: address.get(),
+            port,
+            user: user.get(),
+            password: password.get(),
+            remember: remember.get(),
+        };
+        spawn_local(async move {
+            match api::training_connect(request).await {
+                Ok(endpoint) => {
+                    set_host.set(endpoint);
+                    set_remote.set(true);
+                    set_num_envs.set("4096".to_owned());
+                    set_root.set(String::new());
+                    if library_path.get_untracked().is_none() {
+                        set_task.set(String::new());
+                        set_tasks.set(vec![]);
+                    }
+                    set_password.set(String::new());
+                    set_dialog.set(Some(TrainDialog::Configure));
+                }
+                Err(e) => set_error.set(Some(e.coded())),
+            }
+            set_busy.set(false);
+        });
+    };
     view! {
-        <section class="panel">
-            {move || feedback.get().map(|message| view! { <p role="status">{message}</p> })}
-            <div class="panel-head">
-                <span class="kicker">{Panel::Train.number()}</span>
-                <h1>{move || sheet.get().title}</h1>
-                <p class="summary">{move || sheet.get().summary}</p>
+        <section class="panel models-panel training-panel">
+            <div class="model-toolbar"><h1>{move || sheet.get().name}</h1>
+              <button class="primary" on:click=move |_|{set_error.set(None);set_resume_run.set(String::new());set_resume_checkpoint.set(String::new());set_library_path.set(None);set_dialog.set(Some(TrainDialog::Cloud));}><span aria-hidden="true">"＋"</span>{move || locale.get().pick("新建训练","New training")}</button>
             </div>
-
-            <div class="connect-grid">
-                <form class="card connect-form" on:submit=move |event: leptos::ev::SubmitEvent| {
+            <div class="model-columns">
+              <aside class="card model-sidebar train-sidebar">
+               <strong>{move || locale.get().pick("训练任务","Training tasks")}</strong>
+               <label class="field model-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+                <input aria-label=move || locale.get().pick("搜索训练任务","Search training tasks") placeholder=move || locale.get().pick("搜索训练任务","Search training tasks") on:input=move |ev|set_query.set(event_target_value(&ev)) /></label>
+               <select aria-label=move || locale.get().pick("任务状态","Task status") on:change=move |ev|set_filter.set(event_target_value(&ev))>
+                {FILTERS.into_iter().map(|(key,zh,en)|view!{<option value=key>{move ||locale.get().pick(zh,en)}</option>}).collect_view()}
+               </select>
+               {move ||{
+                let needle=query.get().trim().to_lowercase();let state=filter.get();
+                let rows:Vec<_>=history.get().into_iter().filter(|r| matches_filter(r.phase,&state) && [r.task.as_str(),r.run_name.as_str(),r.id.as_str()].iter().any(|f|f.to_lowercase().contains(&needle))).collect();
+                if rows.is_empty(){return view!{<p class="model-list-empty">{move || locale.get().pick("没有匹配的任务","No matching tasks")}</p>}.into_any();}
+                view!{<ul class="history">{rows.into_iter().map(|r|{let id=r.id.clone();let active=r.id.clone();view!{<li class="history-row"><button class="model-row" class:active=move || selected_id.get().as_ref()==Some(&active) on:click=move |_|open_details(id.clone())><strong>{r.task}</strong><small>{move ||phase_label(r.phase,&copy.get())}</small></button></li>}}).collect_view()}</ul>}.into_any()
+               }}
+              </aside>
+              <article class="train-detail">
+                {move || feedback.get().map(|message|view!{<p role="status">{message}</p>})}
+                {move || dialog.get().is_none().then(||error.get()).flatten().map(|e|view!{<p role="alert" class="error-banner">{e}</p>})}
+                    {move || match status.get().and_then(|s|s.view).filter(|v|Some(&v.record.id)==selected_id.get().as_ref() && v.record.phase==TrainingPhase::Running).map(|v|JobView{record:v.record,progress:v.progress,curve:v.curve,logs:v.logs,checkpoints:checkpoints.get()}).or_else(||details.get()) {
+                        Some(view) => {
+                            let text = copy.get();
+                            let JobView {
+                                record,
+                                progress,
+                                curve,
+                                checkpoints,
+                                logs,
+                            } = view;
+                            let width = format!("{:.1}%", percent(&progress));
+                            view! {
+                                <div class="session-state">
+                                    <span class="status-dot on" class:off=true aria-hidden="true"></span>
+                                    <div>
+                                        <strong>{phase_label(record.phase, &text)}</strong>
+                                        <p class="endpoint">{format!("{} · {}", record.task, record.run_name)}</p>
+                                    </div>
+                                </div>
+                                <div class="progress" aria-hidden="true">
+                                    <span style=format!("width: {width}")></span>
+                                </div>
+                                {facts(progress_facts(&progress, &text))}
+                                {curve_view(curve, text.curve_waiting)}
+                                <div class="card-head">
+                                    <h2>{text.checkpoints}</h2>
+                                    {(record.phase==TrainingPhase::Running).then(||view!{<button class="ghost" on:click=refresh_checkpoints>{text.refresh}</button><button class="secondary" on:click=stop>{text.stop}</button>})}
+                                </div>
+                                {checkpoints_view(checkpoints, &record, &text, importing, feedback)}
+                                <div class="card-head">
+                                    <h2>{text.logs}</h2>
+                                </div>
+                                {log_view(logs, text.no_logs)}
+                            }.into_any()
+                        }
+                        None => view! {
+                            <div class="model-empty">{crate::app::panel_icon(Panel::Train)}<strong>{move || locale.get().pick("暂无训练任务","No training tasks")}</strong><p>{move || locale.get().pick("新建训练后可在这里查看进度和检查点。","Create a training task to view its progress and checkpoints here.")}</p></div>
+                        }.into_any(),
+                    }}
+              </article>
+            </div>
+            <Show when=move || dialog.get()==Some(TrainDialog::Cloud)>
+             <div class="modal-backdrop model-backdrop"><form role="dialog" aria-modal="true" class="modal-panel cloud-dialog" on:keydown=escape on:submit=move |ev:leptos::ev::SubmitEvent|{ev.prevent_default();connect();}>
+              <header><h2>{move || locale.get().pick("连接云服务器","Connect to cloud server")}</h2><button type="button" class="train-close" aria-label=move ||locale.get().pick("取消","Cancel") disabled=move ||busy.get() on:click=move |_|close()>"×"</button></header>
+              <label>{move ||locale.get().pick("服务器地址","Server address")}<input autofocus placeholder=move ||locale.get().pick("主机名或 IP 地址","Hostname or IP address") prop:value=move ||address.get() on:input=move |ev|set_address.set(event_target_value(&ev))/></label>
+              <label>{move ||locale.get().pick("SSH 端口","SSH port")}<input inputmode="numeric" prop:value=move ||port.get() on:input=move |ev|set_port.set(event_target_value(&ev))/></label>
+              <label>{move ||locale.get().pick("用户名","Username")}<input autocomplete="username" prop:value=move ||user.get() on:input=move |ev|set_user.set(event_target_value(&ev))/></label>
+              <label>{move ||locale.get().pick("密码","Password")}<input type="password" autocomplete="current-password" prop:value=move ||password.get() on:input=move |ev|set_password.set(event_target_value(&ev))/></label>
+              <div class="cloud-options"><label><input type="checkbox" prop:checked=move ||remember.get() on:change=move |ev|set_remember.set(event_target_checked(&ev))/>{move ||locale.get().pick("记住密码","Remember password")}</label><button type="button" disabled=move ||busy.get() on:click=move |_|local()>{move ||locale.get().pick("本机训练","Train locally")}</button></div>
+              <div class="cloud-error" role="alert">{move ||error.get()}</div>
+              <footer><button type="button" class="ghost" disabled=move ||busy.get() on:click=move |_|close()>{move ||locale.get().pick("取消","Cancel")}</button><button class="primary" type="submit" disabled=move ||busy.get()>{move ||if busy.get(){locale.get().pick("连接中…","Connecting…")}else{locale.get().pick("连接","Connect")}}</button></footer>
+             </form></div>
+            </Show>
+            <Show when=move ||dialog.get()==Some(TrainDialog::Configure)><div class="modal-backdrop model-backdrop"><div role="dialog" aria-modal="true" class="modal-panel model-dialog train-config" on:keydown=escape><form class="card connect-form" on:submit=move |event: leptos::ev::SubmitEvent| {
                     event.prevent_default();
                     start(());
                 }>
                     <div class="card-head">
-                        <h2>{move || copy.get().target}</h2>
-                        <div class="chips">
-                            <button
-                                type="button"
-                                class="chip"
-                                class:active=move || !remote.get()
-                                on:click=move |_| set_remote.set(false)
-                            >
-                                {move || copy.get().local}
-                            </button>
-                            <button
-                                type="button"
-                                class="chip"
-                                class:active=move || remote.get()
-                                on:click=move |_| set_remote.set(true)
-                            >
-                                {move || copy.get().ssh}
-                            </button>
-                        </div>
+                        <h2>{move || locale.get().pick("新建训练","New training")}</h2>
+                        {move || (!remote.get() && library_path.get().is_some()).then(|| view! {
+                            <button type="button" class="ghost" on:click=move |_|{set_error.set(None);set_dialog.set(Some(TrainDialog::Cloud));}>{move ||locale.get().pick("云端续训","Resume on cloud server")}</button>
+                        })}
+                        <button type="button" class="train-close" disabled=move ||busy.get() aria-label=move || locale.get().pick("取消","Cancel") on:click=move |_|close()>"×"</button>
                     </div>
-
                     <div class="fields train-fields">
                         <label class="field">
                             <span>{move || copy.get().root}</span>
@@ -425,17 +609,6 @@ pub fn TrainPanel(locale: ReadSignal<Locale>) -> impl IntoView {
                                 on:input=move |event| set_root.set(event_target_value(&event))
                             />
                         </label>
-                        {move || remote.get().then(|| view! {
-                            <label class="field">
-                                <span>{move || copy.get().host}</span>
-                                <input
-                                    type="text"
-                                    prop:value=move || host.get()
-                                    placeholder=move || copy.get().host_hint
-                                    on:input=move |event| set_host.set(event_target_value(&event))
-                                />
-                            </label>
-                        })}
                         {move || (!remote.get()).then(|| view! {
                             <label class="field">
                                 <span>{move || copy.get().uv}</span>
@@ -457,7 +630,7 @@ pub fn TrainPanel(locale: ReadSignal<Locale>) -> impl IntoView {
                                         view! { <option value=value selected=move || task.get() == id>{label}</option> }
                                     }).collect_view()}
                                 </select>
-                                <button type="button" class="ghost" on:click=read_tasks>
+                                <button type="button" class="ghost" on:click=move |_|read_tasks()>
                                     {move || copy.get().refresh_tasks}
                                 </button>
                             </div>
@@ -521,167 +694,44 @@ pub fn TrainPanel(locale: ReadSignal<Locale>) -> impl IntoView {
                     </div>
 
                     <div class="form-actions">
-                        {move || if status.get().is_some_and(|status| status.running) {
-                            view! {
-                                <button
-                                    type="button"
-                                    class="secondary"
-                                    disabled=move || busy.get()
-                                    on:click=stop
-                                >
-                                    {move || if busy.get() { copy.get().stopping } else { copy.get().stop }}
-                                </button>
-                            }.into_any()
-                        } else {
-                            view! {
-                                <button type="submit" class="primary" disabled=move || busy.get()>
-                                    {move || if busy.get() { copy.get().starting } else { copy.get().start }}
-                                </button>
-                            }.into_any()
-                        }}
+                        <button class="ghost" type="button" on:click=move |_|close()>{move || locale.get().pick("取消","Cancel")}</button>
+                        <button type="submit" class="primary" disabled=move || busy.get() || status.get().is_some_and(|s|s.running)>{move || copy.get().start}</button>
                     </div>
 
                     {move || error.get().map(|message| view! {
                         <p class="error-banner" role="alert">{message}</p>
                     })}
-                </form>
-
-                <aside class="card session-card">
-                    <div class="card-head">
-                        <h2>{move || copy.get().status}</h2>
-                    </div>
-                    {move || match status.get().and_then(|status| status.view) {
-                        Some(view) => {
-                            let text = copy.get();
-                            let TrainingView {
-                                record,
-                                progress,
-                                curve,
-                                logs,
-                            } = view;
-                            let phase = phase_label(record.phase, &text);
-                            let width = format!("{:.1}%", percent(&progress));
-                            view! {
-                                <div class="session-state">
-                                    <span
-                                        class="status-dot on"
-                                        class:off=record.phase != TrainingPhase::Running
-                                        aria-hidden="true"
-                                    ></span>
-                                    <div>
-                                        <strong>{phase}</strong>
-                                        <p class="endpoint">{format!("{} · {}", record.task, record.run_name)}</p>
-                                    </div>
-                                </div>
-                                <div class="progress" aria-hidden="true">
-                                    <span style=format!("width: {width}")></span>
-                                </div>
-                                {facts(progress_facts(&progress, &text))}
-                                {curve_view(curve, text.curve_waiting)}
-                                <div class="card-head">
-                                    <h2>{text.checkpoints}</h2>
-                                    <button type="button" class="ghost" on:click=refresh_checkpoints>
-                                        {text.refresh}
-                                    </button>
-                                </div>
-                                {checkpoints_view(checkpoints.get(), &record, &text, importing, feedback)}
-                                <div class="card-head">
-                                    <h2>{text.logs}</h2>
-                                </div>
-                                {log_view(logs, text.no_logs)}
-                            }.into_any()
-                        }
-                        None => view! {
-                            <p class="note">{move || copy.get().idle}</p>
-                        }.into_any(),
-                    }}
-                </aside>
-            </div>
-
-            <div class="connect-grid">
-                <div class="card session-card">
-                    <div class="card-head">
-                        <h2>{move || copy.get().history}</h2>
-                        <button type="button" class="ghost" on:click=move |_| load_history()>
-                            {move || copy.get().refresh}
-                        </button>
-                    </div>
-                    {move || {
-                        let records = history.get();
-                        if records.is_empty() {
-                            return view! { <p class="note">{move || copy.get().no_history}</p> }.into_any();
-                        }
-                        let text = copy.get();
-                        view! {
-                            <ul class="history">
-                                {records.into_iter().map(|record| {
-                                    let phase = phase_label(record.phase, &text);
-                                    let id = record.id.clone();
-                                    view! {
-                                        <li class="history-row">
-                                            <div>
-                                                <strong>{record.task}</strong>
-                                                <p class="endpoint">{format!("{} · {}", record.run_name, phase)}</p>
-                                            </div>
-                                            <button
-                                                type="button"
-                                                class="ghost"
-                                                on:click=move |_| open_details(id.clone())
-                                            >
-                                                {text.open}
-                                            </button>
-                                        </li>
-                                    }
-                                }).collect_view()}
-                            </ul>
-                        }.into_any()
-                    }}
-                </div>
-
-                <div class="card session-card">
-                    <div class="card-head">
-                        <h2>{move || copy.get().details}</h2>
-                    </div>
-                    {move || match details.get() {
-                        Some(view) => {
-                            let text = copy.get();
-                            let JobView {
-                                record,
-                                progress,
-                                curve,
-                                checkpoints,
-                                logs,
-                            } = view;
-                            let width = format!("{:.1}%", percent(&progress));
-                            view! {
-                                <div class="session-state">
-                                    <span class="status-dot on" class:off=true aria-hidden="true"></span>
-                                    <div>
-                                        <strong>{phase_label(record.phase, &text)}</strong>
-                                        <p class="endpoint">{format!("{} · {}", record.task, record.run_name)}</p>
-                                    </div>
-                                </div>
-                                <div class="progress" aria-hidden="true">
-                                    <span style=format!("width: {width}")></span>
-                                </div>
-                                {facts(progress_facts(&progress, &text))}
-                                {curve_view(curve, text.curve_waiting)}
-                                <div class="card-head">
-                                    <h2>{text.checkpoints}</h2>
-                                </div>
-                                {checkpoints_view(checkpoints, &record, &text, importing, feedback)}
-                                <div class="card-head">
-                                    <h2>{text.logs}</h2>
-                                </div>
-                                {log_view(logs, text.no_logs)}
-                            }.into_any()
-                        }
-                        None => view! {
-                            <p class="note">{move || copy.get().no_history}</p>
-                        }.into_any(),
-                    }}
-                </div>
-            </div>
+                </form></div></div></Show>
         </section>
     }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum TrainDialog {
+    Cloud,
+    Configure,
+}
+const FILTERS: [(&str, &str, &str); 10] = [
+    ("", "全部状态", "All statuses"),
+    ("starting", "正在启动", "Starting"),
+    ("running", "运行中", "Running"),
+    ("stopping", "正在停止", "Stopping"),
+    ("completed", "已完成", "Completed"),
+    ("failed", "训练失败", "Failed"),
+    ("stopped", "已停止", "Stopped"),
+    ("checking", "等待核验", "Awaiting verification"),
+    ("interrupted", "历史状态不可恢复", "Unrecoverable history"),
+    ("history", "历史记录", "History"),
+];
+fn matches_filter(phase: TrainingPhase, key: &str) -> bool {
+    key.is_empty()
+        || (key == "history" && phase != TrainingPhase::Running)
+        || matches!(
+            (phase, key),
+            (TrainingPhase::Running, "running")
+                | (TrainingPhase::Completed, "completed")
+                | (TrainingPhase::Stopped, "stopped")
+                | (TrainingPhase::Failed, "failed")
+                | (TrainingPhase::Interrupted, "interrupted")
+        )
 }

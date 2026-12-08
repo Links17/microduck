@@ -23,3 +23,4 @@ pub use training::{
     CurvePoint, TrainingJob, TrainingProgress, TrainingResume, TrainingSpec, TrainingTarget,
     list_checkpoints, list_tasks, parse_curve, parse_progress, parse_task_table, project_tasks,
 };
+pub mod training_ssh;
