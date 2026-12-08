@@ -190,13 +190,17 @@ impl ViewerState {
     }
 
     pub fn start(&self, request: ViewerRequest, sink: FrameSink) -> Result<ViewerFacts> {
-        if self
-            .running
-            .lock()
-            .map_err(|_| state_error("the viewer lock is poisoned"))?
-            .is_some()
         {
-            return Err(state_error("a simulation viewer is already running"));
+            let mut slot = self
+                .running
+                .lock()
+                .map_err(|_| state_error("the viewer lock is poisoned"))?;
+            if let Some(viewer) = slot.as_ref() {
+                if viewer.is_alive() {
+                    return Err(state_error("a simulation viewer is already running"));
+                }
+                *slot = None;
+            }
         }
         let spec = Spec::validate(&request)?;
         let script = viewer_script()?;
@@ -346,6 +350,13 @@ impl ViewerState {
 }
 
 impl Viewer {
+    fn is_alive(&self) -> bool {
+        self.child
+            .lock()
+            .map(|mut child| matches!(child.try_wait(), Ok(None)))
+            .unwrap_or(false)
+    }
+
     fn stop(&self) {
         self.stop.store(true, Ordering::SeqCst);
         if let Ok(mut stdin) = self.stdin.lock() {
@@ -1402,5 +1413,40 @@ with socket.create_connection(("127.0.0.1", port), timeout=5) as connection:
         drop(frames);
         state.stop().unwrap();
         assert!(!state.status().unwrap().running);
+    }
+
+    #[test]
+    fn a_viewer_that_exits_does_not_block_the_next_start() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        std::fs::create_dir_all(root.join("scripts")).unwrap();
+        std::fs::write(root.join("scripts/infer_policy.py"), b"# fake\n").unwrap();
+        let model = root.join("walking.onnx");
+        std::fs::write(&model, b"x").unwrap();
+        write(&root.join(".venv/bin/python"), "#!/bin/sh\nexit 0\n", true);
+
+        let state = ViewerState::new();
+        let request = || {
+            let mut request = request(root);
+            request.slots.walking = slot(&model);
+            request
+        };
+        let sink: FrameSink = Arc::new(|_| {});
+
+        state.start(request(), Arc::clone(&sink)).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while state.status().unwrap().running && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            !state.status().unwrap().running,
+            "the fake viewer did not exit"
+        );
+
+        let facts = state
+            .start(request(), sink)
+            .expect("a viewer that exited must not block the next start");
+        assert!(facts.pid > 0);
+        state.stop().unwrap();
     }
 }

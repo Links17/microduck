@@ -395,7 +395,7 @@ fn build_request(slots: ViewerSlots, options: LaunchOptions) -> ViewerRequest {
         lin_vel_y: options.vel.y,
         ang_vel_z: options.vel.yaw,
         new_cmd_obs: true,
-        no_bam: true,
+        no_bam: false,
         python: None,
     }
 }
