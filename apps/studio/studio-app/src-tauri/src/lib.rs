@@ -43,6 +43,9 @@ pub fn run() {
         .manage(RecorderState::new())
         .manage(TrainingState::new())
         .manage(ModelState::new())
+        .manage(std::sync::Arc::new(
+            studio_runtime::export_runtime::Download::default(),
+        ))
         .manage(ProfileState::new())
         .manage(ViewerState::new())
         .invoke_handler(tauri::generate_handler![
@@ -81,6 +84,10 @@ pub fn run() {
             commands::models_list,
             commands::model_choose_file,
             commands::model_checkpoint_candidates,
+            commands::export_runtime_folder,
+            commands::export_runtime_install,
+            commands::export_runtime_progress,
+            commands::export_runtime_pause,
             commands::model_project_tasks,
             commands::model_import,
             commands::training_import_checkpoint,

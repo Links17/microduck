@@ -312,6 +312,52 @@ pub async fn model_checkpoint_candidates(
 }
 
 #[tauri::command]
+pub fn export_runtime_folder() -> std::path::PathBuf {
+    crate::workspace::export_runtime_folder()
+}
+
+#[tauri::command]
+pub fn export_runtime_progress(
+    transfer: State<'_, std::sync::Arc<studio_runtime::export_runtime::Download>>,
+) -> Option<u8> {
+    transfer.progress()
+}
+
+#[tauri::command]
+pub fn export_runtime_pause(
+    transfer: State<'_, std::sync::Arc<studio_runtime::export_runtime::Download>>,
+) {
+    transfer.pause();
+}
+
+#[tauri::command]
+pub async fn export_runtime_install(
+    transfer: State<'_, std::sync::Arc<studio_runtime::export_runtime::Download>>,
+    location: std::path::PathBuf,
+) -> Result<Option<std::path::PathBuf>, CommandError> {
+    let transfer = transfer.inner().clone();
+    blocking(move || {
+        let Some(project) = studio_runtime::export_runtime::install(&location, &transfer)? else {
+            return Ok(None);
+        };
+        let dir = crate::workspace::data_dir();
+        let fail = |e: std::io::Error| {
+            studio_core::Error::with_code(ErrorCode::WorkspaceState, e.to_string())
+        };
+        std::fs::create_dir_all(&dir).map_err(fail)?;
+        let pointer = tempfile::NamedTempFile::new_in(&dir).map_err(fail)?;
+        serde_json::to_writer(pointer.as_file(), &location)
+            .map_err(std::io::Error::from)
+            .map_err(fail)?;
+        pointer
+            .persist(dir.join("export-location.json"))
+            .map_err(|e| fail(e.error))?;
+        Ok(Some(project))
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn model_project_tasks(project: std::path::PathBuf) -> Result<Vec<String>, CommandError> {
     blocking(move || studio_runtime::project_tasks(&project)).await
 }

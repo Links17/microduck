@@ -447,7 +447,17 @@ pub fn defaults() -> ViewerDefaults {
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_default();
-    discover(&home.join(".config/WonderRL"))
+    let mut found = discover(&home.join(".config/WonderRL"));
+    if let Some(project) =
+        studio_runtime::export_runtime::ready(&crate::workspace::export_runtime_folder())
+    {
+        let scene = project.join(INFERENCE_SCENE);
+        found.scene = scene
+            .is_file()
+            .then(|| scene.to_string_lossy().into_owned());
+        found.project = Some(project.to_string_lossy().into_owned());
+    }
+    found
 }
 
 fn discover(config: &Path) -> ViewerDefaults {
