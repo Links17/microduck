@@ -31,7 +31,7 @@ pub fn ProductSelect(
         <div class="product-screen">
             <header class="product-top" attr:data-tauri-drag-region="">
                 <div class="brand">
-                    <span class="brand-mark" aria-hidden="true">"M"</span>
+                    <img class="brand-mark" src="microduck-art/sticker.webp" alt="" />
                     <span class="brand-copy">
                         <span class="brand-name">{move || catalog(locale.get()).product}</span>
                         <span class="brand-tag">{move || catalog(locale.get()).tagline}</span>

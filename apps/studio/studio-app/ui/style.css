@@ -372,17 +372,11 @@ body {
 }
 
 .brand-mark {
-  display: grid;
-  place-items: center;
+  display: block;
   width: 38px;
   height: 38px;
-  border-radius: 12px;
-  background: linear-gradient(145deg, var(--accent-strong), var(--accent));
-  color: var(--accent-ink);
-  font-weight: 800;
-  font-size: 18px;
-  letter-spacing: -0.04em;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  object-fit: contain;
+  flex: none;
 }
 
 .brand-copy {
@@ -1662,7 +1656,7 @@ button:focus-visible {
 /* macOS overlay title bar: leave room for the native traffic lights. */
 .macos .topbar,
 .macos .product-top {
-  padding-left: 86px;
+  padding-left: 96px;
 }
 .topbar,
 .product-top {

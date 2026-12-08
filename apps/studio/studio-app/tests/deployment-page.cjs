@@ -45,6 +45,7 @@ async function run() {
       }}};
     });
     await page.goto("http://127.0.0.1:"+server.address().port);
+    assert.equal(await page.locator(".product-top .brand-mark").getAttribute("src"), "microduck-art/sticker.webp");
     assert.match(await page.locator(".product-art").innerHTML(), /microduck-art/);
     await page.locator(".product-card").click();
     const geometry = () => page.evaluate(() => {
