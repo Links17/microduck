@@ -947,6 +947,7 @@ fn export_checkpoint(
         .arg(checkpoint)
         .arg("--onnx-file")
         .arg(&output)
+        .args(["--num-envs", "1"])
         .arg("--device")
         .arg("cpu")
         .current_dir(root)
@@ -1358,7 +1359,9 @@ mod tests {
             &python,
             &format!(
                 "#!/bin/sh\necho x >> {}\nwhile [ $# -gt 0 ]; do\n\
+                 if [ \"$1\" = \"--num-envs\" ]; then envs=\"$2\"; fi\n\
                  if [ \"$1\" = \"--onnx-file\" ]; then out=\"$2\"; fi\nshift\ndone\n\
+                 [ \"$envs\" = 1 ] || exit 1\n\
                  printf exported > \"$out\"\n",
                 counter.display()
             ),
