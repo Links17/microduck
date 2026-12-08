@@ -81,17 +81,7 @@ pub fn ProductSelect(
                     }
                     on:click=move |_| set_entered.set(true)
                 >
-                    <span class="product-art" aria-hidden="true">
-                        <svg viewBox="0 0 96 96" role="img">
-                            <path class="duck-tail" d="M22 50 L4 38 L16 64 Z" />
-                            <ellipse class="duck-body" cx="46" cy="58" rx="28" ry="20" />
-                            <circle class="duck-head" cx="68" cy="34" r="16" />
-                            <path class="duck-beak" d="M81 31 L96 36 L81 42 Z" />
-                            <circle class="duck-eye" cx="72" cy="30" r="2.2" />
-                            <rect class="duck-leg" x="36" y="74" width="6" height="13" rx="3" />
-                            <rect class="duck-leg" x="52" y="74" width="6" height="13" rx="3" />
-                        </svg>
-                    </span>
+                    <span class="product-art" aria-hidden="true"><img src="microduck-art/walk.png" alt="" /></span>
                     <span class="product-body">
                         <span class="product-name">
                             <strong>{move || catalog(locale.get()).products.name}</strong>

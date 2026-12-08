@@ -156,26 +156,12 @@ body {
   height: 20px;
 }
 
-.rail-mark svg {
+.rail-mark img {
   width: 20px;
   height: 20px;
 }
 
-.rail-mark-head {
-  fill: #ffb800;
-}
 
-.rail-mark-beak {
-  fill: #f79a2a;
-}
-
-.rail-mark-eye {
-  fill: #17181c;
-}
-
-.rail-mark-tail {
-  fill: #ffcf4d;
-}
 
 .rail-name {
   font-size: 15px;
@@ -207,8 +193,7 @@ body {
   filter: brightness(1.06);
 }
 
-.rail-product-art,
-.rail-product-art svg {
+.rail-product-art {
   display: block;
   width: 100%;
   height: 100%;
@@ -1630,25 +1615,11 @@ button:focus-visible {
   border-radius: 26px;
   background: linear-gradient(145deg, var(--accent-soft), transparent);
 }
-.product-art svg {
+.product-art img {
   width: 84px;
   height: 84px;
 }
-.duck-body,
-.duck-head,
-.duck-tail {
-  fill: var(--accent);
-}
-.duck-beak {
-  fill: var(--accent-strong);
-}
-.duck-eye {
-  fill: var(--accent-ink);
-}
-.duck-leg {
-  fill: var(--accent-ink);
-  opacity: 0.75;
-}
+
 .product-body {
   flex: 1;
   display: flex;
@@ -1809,10 +1780,7 @@ button:focus-visible {
   background: #b9b9b9;
   border-radius: 10px;
 }
-.slot-thumb svg {
-  width: 120px;
-  height: 120px;
-}
+.slot-thumb { object-fit: contain; }
 .slot-copy {
   display: flex;
   flex-direction: column;
@@ -2654,7 +2622,7 @@ button:focus-visible {
 .model-detail > .field::after { content: ""; position: absolute; right: 18px; bottom: 17px; width: 7px; height: 7px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); pointer-events: none }
 .model-detail .session-facts dt, .model-detail .session-facts dd { font-weight: 450; letter-spacing: normal; text-transform: none }
 .model-detail > .form-actions .primary { color: white }
-.rail-product-art img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover }
+.rail-product-art img { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; padding:8px 0 20px }
 .model-detail > .form-actions { padding-bottom:0 }
 .model-detail > .form-actions button { padding-block:0; background:transparent }
 .model-detail > .form-actions .primary { background:var(--accent) }

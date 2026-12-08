@@ -167,7 +167,7 @@ fn ConsoleDeployment(
     <button class:primary=move||endpoint.get().is_none() class:ghost=move||endpoint.get().is_some() disabled=move||busy.get() on:click=connect>{move||if endpoint.get().is_some(){locale.get().pick("断开连接","Disconnect")}else{locale.get().pick("连接机器人","Connect robot")}}</button></div></details>
     <div class="deploy-scroll"><div class="slot-grid">{ModelSlot::ALL.into_iter().map(|slot|{
         let i=slot.index();let key=slot.console_id();
-        view!{<article class="slot-card"><div class="slot-top"><img class="slot-thumb" src=format!("deployment-art/{i}.png") alt=""/><div class="slot-copy">
+        view!{<article class="slot-card"><div class="slot-top"><img class="slot-thumb" src=crate::viewer::slot_image(slot) alt=""/><div class="slot-copy">
         <span class="slot-badge">{move||{let t=catalog(locale.get()).simulate;if slot.basic(){t.slot_basic}else{t.slot_action}}}</span>
         <h3 class="slot-title">{move||slot.name(&catalog(locale.get()).simulate)}</h3><p class="slot-sub">{move||slot.hint(&catalog(locale.get()).simulate)}</p></div></div>
         <div class="slot-field"><button class="slot-select" class:picked=move||picks.get()[i].is_some() disabled=move||busy.get() aria-haspopup="listbox" aria-expanded=move||(menu.get()==Some(i)).to_string() on:click=move |_|menu.update(|v|*v=if *v==Some(i){None}else{Some(i)})>

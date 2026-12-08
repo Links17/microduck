@@ -680,17 +680,6 @@ pub async fn viewer_preview(
 }
 
 #[tauri::command]
-pub async fn product_thumbnail() -> Option<String> {
-    use base64::Engine as _;
-    let path = "/Applications/WonderRL.app/Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/assets/products/microduck.png";
-    let bytes = tokio::fs::read(path).await.ok()?;
-    Some(format!(
-        "data:image/png;base64,{}",
-        base64::engine::general_purpose::STANDARD.encode(bytes)
-    ))
-}
-
-#[tauri::command]
 pub async fn viewer_defaults() -> Result<ViewerDefaults, CommandError> {
     blocking(|| Ok(crate::viewer::defaults())).await
 }

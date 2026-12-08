@@ -769,10 +769,6 @@ pub async fn viewer_preview(request: ViewerRequest) -> Result<String, UiError> {
     invoke("viewer_preview", ViewerStartArgs { request }).await
 }
 
-pub async fn product_thumbnail() -> Result<Option<String>, UiError> {
-    invoke_no_args("product_thumbnail").await
-}
-
 pub async fn viewer_defaults() -> Result<ViewerDefaults, UiError> {
     invoke_no_args("viewer_defaults").await
 }

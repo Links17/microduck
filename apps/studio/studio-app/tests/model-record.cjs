@@ -29,7 +29,6 @@ async function run() {
         if(location!=="/custom/runtime") throw {code:3002,message:"unexpected installation location"};
       }
       window.__TAURI__={event:{listen:async()=>()=>{}},core:{invoke:async(command,args)=>{
-        if(command==="product_thumbnail") return "data:image/png;base64,iVBORw0KGgo=";
         if(command==="models_list") return [model, {...model,id:"two",kind:"onnx",name:"walking.onnx",file:"walking.onnx",contract:{name:"legacy",observation:61,action:14,recurrent:false}}];
         if(command==="export_runtime_folder") return "/mac/runtimes";
         if(command==="model_choose_file") return "/custom/runtime";

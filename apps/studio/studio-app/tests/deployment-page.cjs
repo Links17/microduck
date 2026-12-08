@@ -45,6 +45,7 @@ async function run() {
       }}};
     });
     await page.goto("http://127.0.0.1:"+server.address().port);
+    assert.match(await page.locator(".product-art").innerHTML(), /microduck-art/);
     await page.locator(".product-card").click();
     const geometry = () => page.evaluate(() => {
       const selectors = [".rail", ".rail-product", ".rail-nav", ".stage"];
@@ -61,6 +62,7 @@ async function run() {
     await page.locator(".rail-item").last().click();
     const panel=page.locator(".console-deploy");
     assert.equal(await panel.locator(".slot-card").count(),6);
+    await page.waitForFunction(() => [...document.querySelectorAll(".console-deploy .slot-thumb")].every(img => img.src.includes("/microduck-art/") && img.naturalWidth > 0));
     const submit=panel.locator(".deploy-submit button");
     assert.equal(await submit.isDisabled(),true);
     await panel.locator(".wonderduck-connection summary").click();
