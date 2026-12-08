@@ -189,8 +189,10 @@ The **policy viewport** runs `infer_policy.py` under
 `src-tauri/resources/studio_viewer.py`. The bridge replaces
 `mujoco.viewer.launch_passive` with an offscreen `mujoco.Renderer` and replaces
 the terminal input with a JSON-line reader on the child's stdin. Frames travel
-to the app as top-down RGBA8 over a loopback TCP socket the Rust side opens
-before the child starts; the request for each frame is six doubles (orbit,
+to the app as JPEG over a loopback TCP socket the Rust side opens
+before the child starts; the bridge encodes them with Pillow, so the app never
+converts or encodes pixels and the socket carries the compressed size instead
+of width×height×4 bytes. The request for each frame is six doubles (orbit,
 pan, zoom, reset). The Rust side asks for the next frame as soon as the current
 one arrives, so the bridge renders while the app converts and encodes the frame
 it just read. Only the first light casts shadows — each casting light renders

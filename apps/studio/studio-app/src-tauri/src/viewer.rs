@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use studio_core::{Error, ErrorCode, Result};
-use tracing::{info, warn};
+use tracing::info;
 
 use crate::workspace;
 
@@ -739,8 +739,11 @@ fn request_frame(viewer: &Viewer, stream: &mut TcpStream) -> std::io::Result<()>
     write_request(stream, camera)
 }
 
+const FRAME_HEADER: usize = 20;
+const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
+
 fn read_frames(viewer: Arc<Viewer>, mut stream: TcpStream, sink: FrameSink) {
-    let mut header = [0_u8; 16];
+    let mut header = [0_u8; FRAME_HEADER];
     if let Err(error) = request_frame(&viewer, &mut stream) {
         note_end(&viewer, format!("sending a camera request: {error}"));
         return;
@@ -756,6 +759,7 @@ fn read_frames(viewer: Arc<Viewer>, mut stream: TcpStream, sink: FrameSink) {
         let width = u32::from_le_bytes(header[0..4].try_into().unwrap());
         let height = u32::from_le_bytes(header[4..8].try_into().unwrap());
         let time = f64::from_le_bytes(header[8..16].try_into().unwrap());
+        let length = u32::from_le_bytes(header[16..20].try_into().unwrap()) as usize;
         if width == 0 || height == 0 || width > MAX_FRAME_SIDE || height > MAX_FRAME_SIDE {
             note_end(
                 &viewer,
@@ -763,13 +767,20 @@ fn read_frames(viewer: Arc<Viewer>, mut stream: TcpStream, sink: FrameSink) {
             );
             return;
         }
-        let mut rgba = vec![0_u8; width as usize * height as usize * 4];
-        if let Err(error) = read_exact(&mut stream, &mut rgba) {
+        if length == 0 || length > MAX_FRAME_BYTES {
+            note_end(
+                &viewer,
+                format!("the simulation sent a {length} byte frame"),
+            );
+            return;
+        }
+        let mut jpeg = vec![0_u8; length];
+        if let Err(error) = read_exact(&mut stream, &mut jpeg) {
             note_end(&viewer, format!("reading a frame: {error}"));
             return;
         }
-        // Queue the next frame before encoding this one: the viewer renders it
-        // while this thread encodes and emits the current frame.
+        // Queue the next frame before handing this one to the UI: the viewer
+        // renders it while this thread converts and emits the current frame.
         if let Err(error) = request_frame(&viewer, &mut stream) {
             note_end(&viewer, format!("sending a camera request: {error}"));
             return;
@@ -777,17 +788,13 @@ fn read_frames(viewer: Arc<Viewer>, mut stream: TcpStream, sink: FrameSink) {
         if let Ok(mut slot) = viewer.time.lock() {
             *slot = time;
         }
-        let Some(jpeg) = encode_jpeg(&rgba, width, height) else {
-            warn!("skipping a frame that could not be encoded");
-            continue;
-        };
         let seq = viewer.seq.fetch_add(1, Ordering::SeqCst) + 1;
         sink(FramePayload {
             seq,
             width,
             height,
             time,
-            jpeg,
+            jpeg: base64::engine::general_purpose::STANDARD.encode(jpeg),
         });
     }
 }
@@ -849,19 +856,6 @@ fn write_request(stream: &mut TcpStream, camera: CameraInput) -> std::io::Result
         request[index * 8..index * 8 + 8].copy_from_slice(&value.to_le_bytes());
     }
     stream.write_all(&request)
-}
-
-fn encode_jpeg(rgba: &[u8], width: u32, height: u32) -> Option<String> {
-    let mut rgb = Vec::with_capacity(width as usize * height as usize * 3);
-    for pixel in rgba.chunks_exact(4) {
-        rgb.extend_from_slice(&pixel[..3]);
-    }
-    let mut jpeg = Vec::new();
-    let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 78);
-    encoder
-        .encode(&rgb, width, height, image::ExtendedColorType::Rgb8)
-        .ok()?;
-    Some(base64::engine::general_purpose::STANDARD.encode(jpeg))
 }
 
 fn command_line(input: &ViewerInput) -> Result<String> {
@@ -1433,8 +1427,8 @@ with socket.create_connection(("127.0.0.1", port), timeout=5) as connection:
     connection.settimeout(5)
     for index in range(3):
         connection.recv(48)
-        frame = bytes([255, 0, 0, 255]) * 4
-        connection.sendall(struct.pack("<IId", 2, 2, float(index)))
+        frame = b"fake-jpeg"
+        connection.sendall(struct.pack("<IIdI", 2, 2, float(index), len(frame)))
         connection.sendall(frame)
         time.sleep(0.01)
 "#;
@@ -1464,8 +1458,7 @@ with socket.create_connection(("127.0.0.1", port), timeout=5) as connection:
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(&frames[0].jpeg)
             .unwrap();
-        let image = image::load_from_memory(&bytes).unwrap();
-        assert_eq!(image.width(), 2);
+        assert_eq!(bytes, b"fake-jpeg");
         drop(frames);
         state.stop().unwrap();
         assert!(!state.status().unwrap().running);

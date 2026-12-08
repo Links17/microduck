@@ -12,9 +12,9 @@ Protocol
 --------
 The studio listens on 127.0.0.1 and passes its port as the first argument. For
 every frame request the studio sends six little-endian doubles: orbit dx,
-orbit dy, pan dx, pan dy, zoom, reset camera. The bridge answers with a 16-byte
-header (`<IId`: width, height, simulation time) followed by width*height*4
-bytes of top-down RGBA8.
+orbit dy, pan dx, pan dy, zoom, reset camera. The bridge answers with a 20-byte
+header (`<IIdI`: width, height, simulation time, length) followed by that many
+bytes of JPEG, encoded here so the studio never converts or encodes pixels.
 
 stdin lines are JSON arrays. `["key", "t"]` toggles policy inference,
 `["key", "q"]` quits, and any other command is handed to the viewer's
@@ -24,6 +24,7 @@ stdin lines are JSON arrays. `["key", "t"]` toggles policy inference,
 import builtins
 import copy
 import importlib.util
+import io
 import json
 import queue
 import socket
@@ -35,6 +36,7 @@ from pathlib import Path
 
 import mujoco
 import numpy as np
+from PIL import Image
 
 closed = threading.Event()
 ready = threading.Event()
@@ -283,7 +285,15 @@ class OffscreenViewer:
 
 
 request = struct.Struct("<6d")
-header = struct.Struct("<IId")
+header = struct.Struct("<IIdI")
+
+
+def encode_jpeg(rgba):
+    """JPEG-encode the RGBA frame with Pillow's libjpeg, not in the studio."""
+    image = Image.frombuffer("RGBA", (WIDTH, HEIGHT), rgba, "raw", "RGBA", 0, 1)
+    buffer = io.BytesIO()
+    image.convert("RGB").save(buffer, format="JPEG", quality=78)
+    return buffer.getvalue()
 
 
 def copy_overlay(target_scene, overlay):
@@ -412,9 +422,10 @@ def serve(connection):
             return
         start = _time.monotonic()
         simulation_time = render_once(motion)
+        jpeg = encode_jpeg(rgba)
         try:
-            connection.sendall(header.pack(WIDTH, HEIGHT, simulation_time))
-            connection.sendall(rgba)
+            connection.sendall(header.pack(WIDTH, HEIGHT, simulation_time, len(jpeg)))
+            connection.sendall(jpeg)
         except (BrokenPipeError, ConnectionResetError):
             return
         next_frame = max(next_frame + period, start)
