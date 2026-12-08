@@ -26,7 +26,7 @@ async function run() {
       const slot={id:"walk",path:"/robot/walk.onnx",sha256:"a".repeat(64),active:false};
       window.scanned=0;
       window.__TAURI__={event:{listen:async()=>()=>{}},core:{invoke:async(command,args)=>{
-        if(command==="nearby_robots") return window.scanned++===0?[]:[{name:"duck-offline",address:null,needs_wifi:true},{name:"duck-test",address:"192.0.2.10",needs_wifi:false}];
+        if(command==="nearby_robots") return window.scanned++===0?{devices:19,unnamed:13,robots:[]}:{devices:2,unnamed:0,robots:[{name:"duck-offline",address:null,needs_wifi:true},{name:"duck-test",address:"192.0.2.10",needs_wifi:false}]};
         if(command==="connect") {window.connectedTo=args.request;return {generation:1,kind:"lan",endpoint:"192.0.2.10:8443"};}
         if(command==="models_list") return [{id:"walk-id",kind:"onnx",slot:"walking",name:"Walking policy",file:"walk.onnx",sha256:"b".repeat(64),origin:"imported",bytes:100,importedAt:1}];
         if(command==="deployment_inspect") return [slot];
@@ -59,7 +59,7 @@ async function run() {
     await panel.getByRole("button",{name:/连接我的 Microduck|Connect my Microduck/}).click();
     const dialog=page.getByRole("dialog");
     await dialog.getByRole("button",{name:/查找附近的 Microduck|Find nearby Microducks/}).click();
-    await dialog.getByRole("status").filter({hasText:/未发现机器人|No robots found/}).waitFor();
+    await dialog.getByRole("status").filter({hasText:/19.*13/}).waitFor();
     await dialog.getByRole("button",{name:/查找附近的 Microduck|Find nearby Microducks/}).click();
     const robots=dialog.locator(".nearby-device");
     await robots.last().waitFor();

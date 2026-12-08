@@ -855,6 +855,12 @@ pub struct NearbyRobot {
     pub address: Option<String>,
     pub needs_wifi: bool,
 }
-pub async fn nearby_robots() -> Result<Vec<NearbyRobot>, UiError> {
+#[derive(Clone, Deserialize)]
+pub struct ScanReport {
+    pub devices: usize,
+    pub unnamed: usize,
+    pub robots: Vec<NearbyRobot>,
+}
+pub async fn nearby_robots() -> Result<ScanReport, UiError> {
     invoke_no_args("nearby_robots").await
 }

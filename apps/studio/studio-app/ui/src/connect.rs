@@ -250,7 +250,7 @@ pub fn ConnectPanel(
         });
     });
 
-    let nearby = RwSignal::new(None::<Vec<crate::api::NearbyRobot>>);
+    let nearby = RwSignal::new(None::<crate::api::ScanReport>);
     let scanning = RwSignal::new(false);
     let scan = move |_| {
         if scanning.get_untracked() {
@@ -386,9 +386,14 @@ pub fn ConnectPanel(
                     {move || (session.get().is_none() && kind.get()==TransportKind::Lan).then(||view!{
                         <div class="nearby-robots" aria-live="polite">
                         <button type="button" class="primary" disabled=move ||scanning.get()||busy.get() on:click=scan>{move ||if scanning.get(){locale.get().pick("正在查找附近的 Microduck…","Finding nearby Microducks…")}else{locale.get().pick("查找附近的 Microduck","Find nearby Microducks")}}</button>
-                        <p class="note">{move||locale.get().pick("打开机器人电源，让 Mac 与它连接同一 Wi-Fi。","Power on the robot and connect your Mac to the same Wi-Fi.")}</p>
-                        {move||nearby.get().map(|robots|if robots.is_empty(){view!{<p role="status">{locale.get().pick("未发现机器人。请靠近机器人后重试，或在下方手动填写 IP。","No robots found. Move closer and retry, or enter an IP below.")}</p>}.into_any()}else{
-                            robots.into_iter().map(|robot|{
+                        <p class="note">{move||locale.get().pick("打开机器人电源并靠近 Mac。查找机器人无需配置 Wi-Fi。","Power on the robot near your Mac. Discovery works before Wi-Fi setup.")}</p>
+                        {move||nearby.get().map(|report|if report.robots.is_empty(){
+                            let l=locale.get();
+                            let message=if report.devices==0{l.pick("没有收到蓝牙广播。请检查 Mac 蓝牙开关和 Studio 的蓝牙权限。","No BLE devices were reported. Check Bluetooth and the app’s Bluetooth permission.").to_owned()}
+                            else if l.pick("zh","en")=="zh"{format!("扫描到 {} 台蓝牙设备，其中 {} 台未广播名称。未发现 Microduck 服务标识。请确认机器人已启动，并断开其他手机对它的蓝牙连接后重试。",report.devices,report.unnamed)}
+                            else{format!("Found {} BLE devices ({} unnamed). None advertised the Microduck service. Check that the robot has booted, disconnect other Bluetooth clients and retry.",report.devices,report.unnamed)};
+                            view!{<p role="status">{message}</p>}.into_any()}else{
+                            report.robots.into_iter().map(|robot|{
                                 let address=robot.address;
                                 let label=address.clone().unwrap_or_else(||if robot.needs_wifi{locale.get().pick("尚未接入 Wi-Fi，请先配网","Join Wi-Fi first")}else{locale.get().pick("未广播 IP，请手动输入","IP unavailable — enter it manually")}.into());
                                 view!{<div class="nearby-device"><div><strong>{robot.name}</strong><small>{label}</small></div><button type="button" class="secondary" disabled={let missing=address.is_none();move||missing||busy.get()} on:click=move |_|{
