@@ -408,24 +408,28 @@ impl Library {
         if let TrainingTarget::Ssh { host, .. } = &request.target {
             fetch_remote(host, &output, &local)?;
         }
-        if let Some(destination) = &request.save_path {
-            inspect_file(&local)?;
+        let pending_save = if let Some(destination) = &request.save_path {
             let parent = destination
                 .parent()
                 .ok_or_else(|| request_error("missing output directory"))?;
             let staged =
                 tempfile::NamedTempFile::new_in(parent).map_err(|e| state_error(e.to_string()))?;
             std::fs::copy(&local, staged.path()).map_err(|e| state_error(e.to_string()))?;
-            staged
-                .persist_noclobber(destination)
-                .map_err(|e| state_error(format!("saving {}: {e}", destination.display())))?;
-        }
+            Some((staged, destination))
+        } else {
+            None
+        };
         let record = self.import_as(
             &local,
             ModelOrigin::Exported,
             Some(format!("export:{}", input.value())),
             Some(request.task.clone()),
         )?;
+        if let Some((staged, destination)) = pending_save {
+            staged
+                .persist_noclobber(destination)
+                .map_err(|e| state_error(format!("saving {}: {e}", destination.display())))?;
+        }
         Ok(record)
     }
 
@@ -1157,19 +1161,23 @@ cp "{source}" "$out"
         )
         .unwrap();
         std::fs::set_permissions(&uv, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let record = library
-            .export(&ExportRequest {
-                target: TrainingTarget::Local {
-                    uv: uv.to_string_lossy().into_owned(),
-                    root: directory.path().to_string_lossy().into_owned(),
-                },
-                task: "Mjlab-Velocity-Flat-MicroDuck".to_owned(),
-                checkpoint: "/repo/model_300.pt".to_owned(),
-                wandb_run_path: None,
-                save_path: Some(directory.path().join("saved.onnx")),
-                motion_file: None,
-            })
-            .unwrap();
+        let request = ExportRequest {
+            target: TrainingTarget::Local {
+                uv: uv.to_string_lossy().into_owned(),
+                root: directory.path().to_string_lossy().into_owned(),
+            },
+            task: "Mjlab-Velocity-Flat-MicroDuck".to_owned(),
+            checkpoint: "/repo/model_300.pt".to_owned(),
+            wandb_run_path: None,
+            save_path: Some(directory.path().join("saved.onnx")),
+            motion_file: None,
+        };
+        // A registration failure after export must leave the chosen path retryable.
+        std::fs::write(library.root(), b"blocked").unwrap();
+        assert!(library.export(&request).is_err());
+        assert!(!request.save_path.as_ref().unwrap().exists());
+        std::fs::remove_file(library.root()).unwrap();
+        let record = library.export(&request).unwrap();
         assert_eq!(
             std::fs::read(directory.path().join("saved.onnx")).unwrap(),
             std::fs::read(source).unwrap()
