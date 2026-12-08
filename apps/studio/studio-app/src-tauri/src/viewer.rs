@@ -30,18 +30,39 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_FRAME_SIDE: u32 = 4096;
 const LOG_LINES: usize = 400;
 
+/// One policy slot: an ONNX file, or a `.pt` checkpoint with the task that
+/// produced it (exported to ONNX before the viewer starts).
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ViewerSlot {
+    pub path: String,
+    #[serde(default)]
+    pub task: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ViewerSlots {
+    #[serde(default)]
+    pub walking: Option<ViewerSlot>,
+    #[serde(default)]
+    pub standing: Option<ViewerSlot>,
+    #[serde(default)]
+    pub sitstand: Option<ViewerSlot>,
+    #[serde(default)]
+    pub ground_pick: Option<ViewerSlot>,
+    #[serde(default)]
+    pub kick_left: Option<ViewerSlot>,
+    #[serde(default)]
+    pub kick_right: Option<ViewerSlot>,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ViewerRequest {
     pub rl_root: String,
     #[serde(default)]
-    pub walking: Option<String>,
-    #[serde(default)]
-    pub standing: Option<String>,
-    #[serde(default)]
-    pub checkpoint: Option<String>,
-    #[serde(default)]
-    pub task: Option<String>,
+    pub slots: ViewerSlots,
     #[serde(default)]
     pub scene: Option<String>,
     #[serde(default)]
@@ -355,6 +376,47 @@ impl Viewer {
     }
 }
 
+struct ResolvedModels {
+    walking: Option<PathBuf>,
+    standing: Option<PathBuf>,
+    sitstand: Option<PathBuf>,
+    ground_pick: Option<PathBuf>,
+    kick_left: Option<PathBuf>,
+    kick_right: Option<PathBuf>,
+}
+
+impl ResolvedModels {
+    fn resolve(slots: &ViewerSlots, root: &Path, python: &Path, exports: &Path) -> Result<Self> {
+        Ok(Self {
+            walking: slot_model(slots.walking.as_ref(), root, python, exports)?,
+            standing: slot_model(slots.standing.as_ref(), root, python, exports)?,
+            sitstand: slot_model(slots.sitstand.as_ref(), root, python, exports)?,
+            ground_pick: slot_model(slots.ground_pick.as_ref(), root, python, exports)?,
+            kick_left: slot_model(slots.kick_left.as_ref(), root, python, exports)?,
+            kick_right: slot_model(slots.kick_right.as_ref(), root, python, exports)?,
+        })
+    }
+}
+
+fn slot_model(
+    slot: Option<&ViewerSlot>,
+    root: &Path,
+    python: &Path,
+    exports: &Path,
+) -> Result<Option<PathBuf>> {
+    let Some(slot) = slot else { return Ok(None) };
+    let path = existing(&slot.path, "a slot model")?;
+    match path.extension().and_then(|extension| extension.to_str()) {
+        Some("onnx") => Ok(Some(path)),
+        Some("pt") => {
+            export_checkpoint(root, python, &path, slot.task.as_deref(), exports).map(Some)
+        }
+        _ => Err(request_error(
+            "a slot model must be a .onnx file or a .pt checkpoint",
+        )),
+    }
+}
+
 impl Spec {
     fn validate(request: &ViewerRequest) -> Result<Self> {
         let root = directory(&request.rl_root, "a training repository")?;
@@ -368,26 +430,11 @@ impl Spec {
         };
         let infer = root.join("scripts/infer_policy.py");
         require_file(&infer, "infer_policy.py")?;
-        let checkpoint = optional_file(request.checkpoint.as_deref(), "a checkpoint")?;
-        if let Some(checkpoint) = &checkpoint
-            && checkpoint.extension().and_then(|ext| ext.to_str()) != Some("pt")
-        {
-            return Err(request_error("a checkpoint must be a .pt file"));
-        }
-        let walking = match &checkpoint {
-            Some(checkpoint) => Some(export_checkpoint(
-                &root,
-                &python,
-                checkpoint,
-                request.task.as_deref(),
-                &workspace::data_dir().join("viewer/exports"),
-            )?),
-            None => optional_file(request.walking.as_deref(), "a walking model")?,
-        };
-        let standing = optional_file(request.standing.as_deref(), "a standing model")?;
-        if walking.is_none() && standing.is_none() {
+        let exports = workspace::data_dir().join("viewer/exports");
+        let models = ResolvedModels::resolve(&request.slots, &root, &python, &exports)?;
+        if models.walking.is_none() && models.standing.is_none() && models.sitstand.is_none() {
             return Err(request_error(
-                "choose a checkpoint or a walking/standing ONNX model",
+                "bind a walking, standing or sit-stand model before a start",
             ));
         }
         let scene = optional_file(request.scene.as_deref(), "a scene")?;
@@ -450,7 +497,7 @@ impl Spec {
                     "the initial {name} velocity must be within ±{limit}"
                 )));
             }
-            if value != 0.0 && walking.is_none() {
+            if value != 0.0 && models.walking.is_none() {
                 return Err(request_error(
                     "only a walking model takes a non-zero initial velocity",
                 ));
@@ -458,14 +505,22 @@ impl Spec {
         }
 
         let mut args = Vec::new();
-        push_arg(&mut args, "--walking", walking.as_deref());
-        push_arg(&mut args, "--standing", standing.as_deref());
+        push_arg(&mut args, "--walking", models.walking.as_deref());
+        push_arg(&mut args, "--standing", models.standing.as_deref());
+        push_arg(&mut args, "--sitstand", models.sitstand.as_deref());
+        push_arg(&mut args, "--ground-pick", models.ground_pick.as_deref());
+        push_arg(&mut args, "--kick-left", models.kick_left.as_deref());
+        push_arg(&mut args, "--kick-right", models.kick_right.as_deref());
         push_arg(&mut args, "--scene", scene.as_deref());
         push_arg(&mut args, "--save-csv", save_csv.as_deref());
         push_value(&mut args, "--lin-vel-x", request.lin_vel_x);
         push_value(&mut args, "--lin-vel-y", request.lin_vel_y);
         push_value(&mut args, "--ang-vel-z", request.ang_vel_z);
-        if request.new_cmd_obs {
+        if request.new_cmd_obs
+            || models.sitstand.is_some()
+            || models.kick_left.is_some()
+            || models.kick_right.is_some()
+        {
             args.push("--new-cmd-obs".to_owned());
         }
         if request.no_bam {
@@ -846,10 +901,7 @@ mod tests {
     fn request(root: &Path) -> ViewerRequest {
         ViewerRequest {
             rl_root: root.to_string_lossy().into_owned(),
-            walking: None,
-            standing: None,
-            checkpoint: None,
-            task: None,
+            slots: ViewerSlots::default(),
             scene: None,
             save_csv: None,
             record_seconds: None,
@@ -864,6 +916,13 @@ mod tests {
     }
 
     #[cfg(unix)]
+    fn slot(path: &Path) -> Option<ViewerSlot> {
+        Some(ViewerSlot {
+            path: path.to_string_lossy().into_owned(),
+            task: None,
+        })
+    }
+
     fn write(path: &Path, contents: &str, executable: bool) {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).unwrap();
@@ -890,7 +949,7 @@ mod tests {
         let scene = directory.path().join("scene.txt");
         std::fs::write(&scene, b"x").unwrap();
         let mut request = request(directory.path());
-        request.walking = Some(model.to_string_lossy().into_owned());
+        request.slots.walking = slot(&model);
         request.scene = Some(scene.to_string_lossy().into_owned());
         let error = Spec::validate(&request).unwrap_err();
         assert_eq!(error.code(), ErrorCode::WorkspaceRequest);
@@ -902,7 +961,7 @@ mod tests {
         let model = directory.path().join("walking.onnx");
         std::fs::write(&model, b"x").unwrap();
         let mut request = request(directory.path());
-        request.walking = Some(model.to_string_lossy().into_owned());
+        request.slots.walking = slot(&model);
         request.save_csv = Some("recording.csv".to_owned());
         let error = Spec::validate(&request).unwrap_err();
         assert_eq!(error.code(), ErrorCode::WorkspaceRequest);
@@ -926,7 +985,7 @@ mod tests {
         let model = directory.path().join("standing.onnx");
         std::fs::write(&model, b"x").unwrap();
         let mut request = request(directory.path());
-        request.standing = Some(model.to_string_lossy().into_owned());
+        request.slots.standing = slot(&model);
         request.lin_vel_x = Some(0.3);
         let error = Spec::validate(&request).unwrap_err();
         assert_eq!(error.code(), ErrorCode::WorkspaceRequest);
@@ -957,7 +1016,7 @@ mod tests {
         let recording = directory.path().join("taken.csv");
         std::fs::write(&recording, b"x").unwrap();
         let mut request = request(directory.path());
-        request.walking = Some(model.to_string_lossy().into_owned());
+        request.slots.walking = slot(&model);
         request.save_csv = Some(recording.to_string_lossy().into_owned());
         let error = Spec::validate(&request).unwrap_err();
         assert!(error.to_string().contains("already exists"), "{error}");
@@ -983,7 +1042,7 @@ mod tests {
         let model = directory.path().join("walking.onnx");
         std::fs::write(&model, b"x").unwrap();
         let mut request = request(directory.path());
-        request.walking = Some(model.to_string_lossy().into_owned());
+        request.slots.walking = slot(&model);
         request.lin_vel_x = Some(0.1);
         request.new_cmd_obs = true;
         #[cfg(not(unix))]
@@ -993,6 +1052,81 @@ mod tests {
         assert!(spec.command.contains("--walking"));
         assert!(spec.command.contains("--lin-vel-x 0.1"));
         assert!(spec.command.contains("--new-cmd-obs"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_checkpoint_slot_is_exported_before_the_start() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        std::fs::create_dir_all(root.join("scripts")).unwrap();
+        std::fs::write(root.join("scripts/infer_policy.py"), b"# fake\n").unwrap();
+        std::fs::write(root.join("scripts/export.py"), b"# fake\n").unwrap();
+        write(
+            &root.join(".venv/bin/python"),
+            "#!/bin/sh\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = \"--onnx-file\" ]; then out=\"$2\"; fi\n  shift\ndone\nprintf exported > \"$out\"\n",
+            true,
+        );
+        let checkpoint = root.join("walk-300.pt");
+        std::fs::write(&checkpoint, b"pt").unwrap();
+        let mut request = request(root);
+        request.slots.walking = Some(ViewerSlot {
+            path: checkpoint.to_string_lossy().into_owned(),
+            task: Some("walk".to_owned()),
+        });
+        let spec = Spec::validate(&request).unwrap();
+        assert!(spec.args.contains(&"--walking".to_owned()));
+        assert!(
+            !spec.command.contains(".pt"),
+            "the command must name the export, not the checkpoint: {}",
+            spec.command
+        );
+        assert!(spec.command.contains("walk-300.onnx"), "{}", spec.command);
+    }
+
+    #[test]
+    fn every_slot_reaches_the_command_line() {
+        let directory = tempfile::tempdir().unwrap();
+        #[cfg(unix)]
+        {
+            std::fs::create_dir_all(directory.path().join("scripts")).unwrap();
+            std::fs::write(
+                directory.path().join("scripts/infer_policy.py"),
+                b"# fake\n",
+            )
+            .unwrap();
+            write(
+                &directory.path().join(".venv/bin/python"),
+                "#!/bin/sh\n",
+                true,
+            );
+        }
+        let model = directory.path().join("policy.onnx");
+        std::fs::write(&model, b"x").unwrap();
+        let mut request = request(directory.path());
+        request.slots.walking = slot(&model);
+        request.slots.standing = slot(&model);
+        request.slots.sitstand = slot(&model);
+        request.slots.ground_pick = slot(&model);
+        request.slots.kick_left = slot(&model);
+        request.slots.kick_right = slot(&model);
+        #[cfg(not(unix))]
+        return;
+        #[cfg(unix)]
+        {
+            let spec = Spec::validate(&request).unwrap();
+            for flag in [
+                "--walking",
+                "--standing",
+                "--sitstand",
+                "--ground-pick",
+                "--kick-left",
+                "--kick-right",
+                "--new-cmd-obs",
+            ] {
+                assert!(spec.args.contains(&flag.to_owned()), "{flag} missing");
+            }
+        }
     }
 
     #[test]
@@ -1112,7 +1246,7 @@ with socket.create_connection(("127.0.0.1", port), timeout=5) as connection:
         };
         let state = ViewerState::new();
         let mut request = request(root);
-        request.walking = Some(model.to_string_lossy().into_owned());
+        request.slots.walking = slot(&model);
         let facts = state.start(request, sink).unwrap();
         assert!(facts.pid > 0);
         let deadline = Instant::now() + Duration::from_secs(5);

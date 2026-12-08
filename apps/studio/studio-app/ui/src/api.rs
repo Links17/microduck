@@ -199,16 +199,51 @@ pub struct SimStatus {
     pub logs: SimLogs,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResolvedModel {
+    pub path: String,
+    pub kind: ModelKind,
+    pub task: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ViewerSlot {
+    pub path: String,
+    pub task: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ViewerSlots {
+    pub walking: Option<ViewerSlot>,
+    pub standing: Option<ViewerSlot>,
+    pub sitstand: Option<ViewerSlot>,
+    pub ground_pick: Option<ViewerSlot>,
+    pub kick_left: Option<ViewerSlot>,
+    pub kick_right: Option<ViewerSlot>,
+}
+
+impl ViewerSlots {
+    pub fn set(&mut self, index: usize, slot: ViewerSlot) {
+        let slot = Some(slot);
+        match index {
+            0 => self.walking = slot,
+            1 => self.standing = slot,
+            2 => self.sitstand = slot,
+            3 => self.ground_pick = slot,
+            4 => self.kick_left = slot,
+            _ => self.kick_right = slot,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ViewerRequest {
     pub rl_root: String,
-    pub walking: Option<String>,
-    pub standing: Option<String>,
-    #[serde(default)]
-    pub checkpoint: Option<String>,
-    #[serde(default)]
-    pub task: Option<String>,
+    pub slots: ViewerSlots,
     pub scene: Option<String>,
     pub save_csv: Option<String>,
     pub record_seconds: Option<u64>,
@@ -665,6 +700,11 @@ struct ModelIdArgs {
 }
 
 #[derive(Serialize)]
+struct ModelsResolveArgs {
+    ids: Vec<String>,
+}
+
+#[derive(Serialize)]
 struct ModelExportArgs {
     request: ExportRequest,
 }
@@ -702,6 +742,10 @@ pub async fn model_delete(id: String) -> Result<(), UiError> {
 
 pub async fn model_path(id: String) -> Result<String, UiError> {
     invoke("model_path", ModelIdArgs { id }).await
+}
+
+pub async fn models_resolve(ids: Vec<String>) -> Result<Vec<ResolvedModel>, UiError> {
+    invoke("models_resolve", ModelsResolveArgs { ids }).await
 }
 
 pub async fn model_export(request: ExportRequest) -> Result<ModelRecord, UiError> {

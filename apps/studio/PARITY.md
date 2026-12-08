@@ -4,15 +4,15 @@
 
 | WonderRL capability | Evidence | Studio v1 |
 |---|---|---|
-| Workbench shell, five panels, page transitions | AOT modules `workbench_*`, `wonder_page_*` | exact |
+| Workbench shell, four panels, page transitions, Connect dialog | AOT modules `workbench_*`, `wonder_page_*`; `ui/src/{app,panel}.rs` | exact (train, models, simulate, deploy; connection opens from the topbar) |
 | Design system, light/dark, custom title bar | AOT modules `wonder_palette/theme/controls`; `ui/style.css`, `tauri.conf.json` | approx (tokens, light/dark, overlay title bar with native traffic lights) |
 | Chinese interface, English toggle | AOT UTF-16 string pool | exact |
 | Product selection (WonderDuck) | `wonder_product*`, asset `products/microduck.png`; `ui/src/product.rs` | exact (one Microduck card; enter and back) |
 | Login, register, forgot password, avatar | `auth_*`, `account_*`, `avatar_picker`; `src-tauri/src/profile.rs` | approx (local profile name only; Hiwonder accounts out) |
 | Runtime catalog, download, resume, SHA256 | `runtime_catalog/download/managed_runtime/package`; `studio-runtime/src/{source,store,install}` | out v1 (installer libraries are tested; the app takes a user-provided `microduck_rl` checkout and checks it) |
 | On-demand runtime components | Runtime manifest (`macos-arm64-cpu`, `*-cuda`, …) | out v1 (manifest and DAG types exist; no download UI yet) |
-| Local ONNX simulation | `simulation_*`, embedded viewer script; `src-tauri/src/{viewer,simulation}.rs`, `ui/src/{simulate,viewer}.rs` | approx (offscreen Python MuJoCo frames over loopback; the deploy twin still orchestrates `duck-body` + `robotd --sim`) |
-| Checkpoint simulation | `simulation_backend`, `checkpoint_browser`; `src-tauri/src/viewer.rs` | approx (the app exports `.pt` to ONNX with the named task, then runs the viewer) |
+| Local ONNX simulation, six model slots | `simulation_*`, embedded viewer script; `src-tauri/src/{viewer,simulation}.rs`, `ui/src/{simulate,viewer}.rs` | approx (six slots: walk, stand, sit/stand, pick and both kicks; offscreen Python MuJoCo frames over loopback) |
+| Checkpoint simulation | `simulation_backend`, `checkpoint_browser`; `src-tauri/src/viewer.rs` | approx (the checkpoint tab binds `.pt` records; each is exported to ONNX with its recorded task) |
 | ONNX contract gate (65→15, 61→14) | `studio-core/src/model`, mirrored from `duck-control/src/policy.rs` | exact |
 | Skill table editing (`robot.setSkill`/`removeSkill`) | `studio-app/src-tauri/src/session.rs`, `ui/src/connect.rs` | exact |
 | Desktop app packaging (macOS `.app`) | `src-tauri/tauri.conf.json`, `studio-app/README.md` | approx (ad-hoc, unsigned) |

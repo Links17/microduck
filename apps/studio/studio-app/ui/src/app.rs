@@ -22,7 +22,8 @@ use crate::train::TrainPanel;
 #[component]
 pub fn App() -> impl IntoView {
     let (entered, set_entered) = signal(false);
-    let (panel, set_panel) = signal(Panel::Connect);
+    let (panel, set_panel) = signal(Panel::Simulate);
+    let (connect_open, set_connect_open) = signal(false);
     let (locale, set_locale) = signal(Locale::default());
     let (theme, set_theme) = signal(Theme::default());
     let (session, set_session) = signal(Option::<SessionFacts>::None);
@@ -151,7 +152,13 @@ pub fn App() -> impl IntoView {
                             }
                         })}
                     </div>
-                    <span class="badge" class:online=move || session.get().is_some()>
+                    <button
+                        type="button"
+                        class="badge badge-button"
+                        class:online=move || session.get().is_some()
+                        aria-haspopup="dialog"
+                        on:click=move |_| set_connect_open.update(|open| *open = !*open)
+                    >
                         {move || {
                             let text = catalog(locale.get()).connect;
                             if session.get().is_some() {
@@ -160,7 +167,7 @@ pub fn App() -> impl IntoView {
                                 text.not_connected
                             }
                         }}
-                    </span>
+                    </button>
                     <button
                         type="button"
                         class="chip"
@@ -235,6 +242,7 @@ pub fn App() -> impl IntoView {
                                 session=session
                                 set_session=set_session
                                 locale=locale
+                                set_panel=set_panel
                             />
                         }.into_any(),
                         Panel::Train => view! {
@@ -251,6 +259,33 @@ pub fn App() -> impl IntoView {
             </div>
                 }.into_any()
             }}
+
+            {move || connect_open.get().then(|| view! {
+                <div class="modal-backdrop" on:click=move |_| set_connect_open.set(false)>
+                    <div
+                        class="modal-panel"
+                        role="dialog"
+                        aria-modal="true"
+                        on:click=move |event: leptos::ev::MouseEvent| event.stop_propagation()
+                    >
+                        <button
+                            type="button"
+                            class="modal-close"
+                            aria-label=move || catalog(locale.get()).close
+                            on:click=move |_| set_connect_open.set(false)
+                        >
+                            "×"
+                        </button>
+                        <ConnectPanel
+                            session=session
+                            set_session=set_session
+                            robot_state=robot_state
+                            set_robot_state=set_robot_state
+                            locale=locale
+                        />
+                    </div>
+                </div>
+            })}
         </div>
     }
 }

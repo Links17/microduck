@@ -46,9 +46,9 @@ pub fn SimulatePanel(
     session: ReadSignal<Option<SessionFacts>>,
     set_session: WriteSignal<Option<SessionFacts>>,
     locale: ReadSignal<Locale>,
+    set_panel: WriteSignal<Panel>,
 ) -> impl IntoView {
     let copy = Memo::new(move |_| catalog(locale.get()).simulate);
-    let sheet = Memo::new(move |_| catalog(locale.get()).panels[Panel::Simulate.index()]);
 
     let (rl_root, set_rl_root) = signal(String::new());
     let (robotd, set_robotd) = signal(String::new());
@@ -194,14 +194,15 @@ pub fn SimulatePanel(
 
     view! {
         <section class="panel">
-            <div class="panel-head">
-                <span class="kicker">{Panel::Simulate.number()}</span>
-                <h1>{move || sheet.get().title}</h1>
-                <p class="summary">{move || sheet.get().summary}</p>
-            </div>
+            <SimViewer
+                locale=locale
+                rl_root=rl_root
+                set_rl_root=set_rl_root
+                set_panel=set_panel
+            />
 
-            <SimViewer locale=locale rl_root=rl_root set_rl_root=set_rl_root />
-
+            <details class="advanced debug-advanced">
+                <summary>{move || copy.get().twin}</summary>
             <div class="connect-grid">
                 <form class="card connect-form" on:submit=move |event: leptos::ev::SubmitEvent| {
                     event.prevent_default();
@@ -508,6 +509,7 @@ pub fn SimulatePanel(
                     None => view! { <p class="note">{move || copy.get().no_logs}</p> }.into_any(),
                 }}
             </div>
+            </details>
         </section>
     }
 }

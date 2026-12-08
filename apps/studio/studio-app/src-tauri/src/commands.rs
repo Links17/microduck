@@ -345,6 +345,20 @@ pub async fn model_path(state: State<'_, ModelState>, id: String) -> Result<Stri
 }
 
 #[tauri::command]
+pub async fn models_resolve(
+    state: State<'_, ModelState>,
+    ids: Vec<String>,
+) -> Result<Vec<crate::models::ResolvedModel>, CommandError> {
+    let state = state.inner().clone();
+    blocking(move || {
+        ids.iter()
+            .map(|id| state.resolve(id))
+            .collect::<studio_core::Result<Vec<_>>>()
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn model_export(
     state: State<'_, ModelState>,
     request: ExportRequest,

@@ -97,7 +97,7 @@ Robot control is typed all the way down. `robot_set_skill` and
 protocol's own `SkillParams` shape: a name is required, and path, duration and
 the three-axis command are optional, where omitted means the robot's default.
 The boundary refuses an empty name, a non-positive duration and a non-finite
-command before a session is needed. The Connect panel's trajectory view is
+command before a session is needed. The Connect dialog's trajectory view is
 derived from `robot.state`: it keeps the last 3,000 distinct odometry positions,
 normalises them into a 100×100 viewBox with the y axis flipped, and clears on
 disconnect. It is a view, not a recording.
@@ -154,6 +154,15 @@ The studio orchestrates Python MuJoCo; it does not reimplement physics or
 rendering. Two entry points share the twin
 ([`simulation.md`](simulation.md) owns the seam).
 
+The Simulate panel is a six-slot console, matching the robot's policies:
+walking, standing, sit/stand, ground pick, left kick and right kick. Each slot
+binds an ONNX model or a `.pt` checkpoint from the local library; the screen
+auto-binds records whose task matches the slot, and a start resolves every
+chosen id to a file through `models_resolve`. The official online feed WonderRL
+defaults to has no endpoint here, so an unbound slot says so instead of
+pretending. The deploy-verification twin keeps its own controls in a collapsed
+debug accordion below the console.
+
 The **policy viewport** in the Simulate panel runs `infer_policy.py` under
 `src-tauri/resources/studio_viewer.py`. The bridge replaces
 `mujoco.viewer.launch_passive` with an offscreen `mujoco.Renderer` and replaces
@@ -161,8 +170,9 @@ the terminal input with a JSON-line reader on the child's stdin. Frames travel
 to the app as top-down RGBA8 over a loopback TCP socket the Rust side opens
 before the child starts; the request for each frame is six doubles (orbit,
 pan, zoom, reset). Driving, speed, pause, push, pose, reset and colourway are
-commands on the same channel. A window that closes mid-stream is a normal end,
-not a crash. A `.pt` checkpoint is exported first with
+commands on the same channel, including the `g`/`y`/`k`/`l` behavior keys. A
+window that closes mid-stream is a normal end, not a crash. Each `.pt`
+checkpoint is exported first with
 `scripts/export.py <task> --checkpoint-file … --onnx-file …`; the export is
 reused while it is newer than the checkpoint. A Rust scene renderer is post-v1
 and must be validated against `infer_policy.py --save-csv`.

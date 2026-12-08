@@ -79,6 +79,7 @@ pub fn run() {
             commands::model_rename,
             commands::model_delete,
             commands::model_path,
+            commands::models_resolve,
             commands::model_export,
             commands::model_publish,
             commands::environment_check,
