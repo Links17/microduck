@@ -158,16 +158,26 @@ The Simulate panel has two preparation modes over one viewer. **ONNX inference**
 shows the six robot policy slots — walking, standing, sit/stand, ground pick,
 left kick and right kick — as illustrated cards. A per-slot menu offers the
 official default, the local records whose task matches that slot, and a restore
-row; a start resolves every chosen id to a file through `models_resolve` and
-needs all six. The official online feed WonderRL defaults to has no endpoint
-here, so the official rows are a visual default, not a runnable download, and a
-start says which local models are still missing. **Checkpoint simulation** is a
-single panel over the model library: one `.pt` record is resolved, its recorded
-task selects the policy slot, and the backend exports it before the run. Both
-modes share the collapsible advanced block: repository root, colourway, custom
-`.xml` scene, initial X/Y/yaw velocity, CSV capture, copy-command and the local
-process record. `viewer_preview` returns the exact command a start would use
-without launching it; the copy action puts that command on the clipboard.
+row. `viewer_defaults` discovers a local WonderRL installation and reads it in
+place: the six official ONNX files under
+`~/.config/WonderRL/official-models`, and the newest runtime project under
+`~/.config/WonderRL/runtimes` that carries both `scripts/infer_policy.py` and
+`.venv/bin/python`. Nothing is copied into the studio or its installer. The
+project pre-fills the repository root and the official files fill every slot the
+user has not bound to a local record; a local selection wins. A start resolves
+the local ids through `models_resolve` and passes the official paths directly.
+The official online feed has no endpoint here, so a machine without WonderRL
+still shows the official rows but cannot run them: a start then needs at least
+one local walking, standing or sit-stand model, and says which base is missing.
+Ground pick and both kicks stay optional; the runtime requires one of the three
+base policies and treats the rest as triggered behaviors. **Checkpoint
+simulation** is a single panel over the model library: one `.pt` record is
+resolved, its recorded task selects the policy slot, and the backend exports it
+before the run. Both modes share the collapsible advanced block: repository
+root, colourway, custom `.xml` scene, initial X/Y/yaw velocity, CSV capture,
+copy-command and the local process record. `viewer_preview` returns the exact
+command a start would use without launching it; the copy action puts that
+command on the clipboard.
 
 The **policy viewport** runs `infer_policy.py` under
 `src-tauri/resources/studio_viewer.py`. The bridge replaces
@@ -329,6 +339,7 @@ release build never pulls the desktop shell in.
 ## Not in v1
 
 Rust MuJoCo physics, Windows, macOS local training, W&B integration, remote
-rendezvous beyond HF OAuth on publish, app auto-update, official-model
-download, W&B export, in-app video, and multi-robot simulation. Each is `out`
+rendezvous beyond HF OAuth on publish, app auto-update, official-model download
+or bundling (a local WonderRL install is read in place), W&B export, in-app
+video, and multi-robot simulation. Each is `out`
 in `PARITY.md`; adding one starts with this page, not with a flag.

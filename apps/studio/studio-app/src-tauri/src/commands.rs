@@ -25,8 +25,8 @@ use crate::training::{
     JobView, TrainingRecord, TrainingRequest, TrainingState, TrainingStatus, TrainingView,
 };
 use crate::viewer::{
-    CameraInput, FRAME_EVENT, FrameSink, ViewerFacts, ViewerInput, ViewerRequest, ViewerState,
-    ViewerStatus,
+    CameraInput, FRAME_EVENT, FrameSink, ViewerDefaults, ViewerFacts, ViewerInput, ViewerRequest,
+    ViewerState, ViewerStatus,
 };
 use studio_runtime::{ExportRequest, ModelRecord, PublishRequest, TrainingTarget};
 
@@ -558,6 +558,11 @@ pub async fn viewer_preview(
 ) -> Result<String, CommandError> {
     let state = state.inner().clone();
     blocking(move || state.preview(request)).await
+}
+
+#[tauri::command]
+pub async fn viewer_defaults() -> Result<ViewerDefaults, CommandError> {
+    blocking(|| Ok(crate::viewer::defaults())).await
 }
 
 #[tauri::command]

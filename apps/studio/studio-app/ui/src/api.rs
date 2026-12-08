@@ -217,6 +217,13 @@ pub struct ViewerStatus {
     pub error: Option<String>,
 }
 
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ViewerDefaults {
+    pub project: Option<String>,
+    pub models: Vec<Option<String>>,
+}
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct CameraInput {
@@ -671,6 +678,10 @@ pub async fn viewer_start(request: ViewerRequest) -> Result<ViewerFacts, UiError
 
 pub async fn viewer_preview(request: ViewerRequest) -> Result<String, UiError> {
     invoke("viewer_preview", ViewerStartArgs { request }).await
+}
+
+pub async fn viewer_defaults() -> Result<ViewerDefaults, UiError> {
+    invoke_no_args("viewer_defaults").await
 }
 
 pub async fn viewer_stop() -> Result<(), UiError> {
