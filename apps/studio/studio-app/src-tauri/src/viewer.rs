@@ -81,8 +81,10 @@ const OFFICIAL_MODELS: [&str; 6] = [
     "kickR/ball_kick_right.onnx",
 ];
 
-const INFERENCE_SCENE: &str =
-    "src/mjlab_microduck/wonderduck/robot/wonderduck/mujoco/scene_visual.xml";
+/// The runtime's apartment scene. It wraps the lightweight deployment robot
+/// (about 215k vertices, against 2.64M in the training export), so a run
+/// opens in a room at a viewable frame rate instead of the bare training plane.
+const INFERENCE_SCENE: &str = "src/mjlab_microduck/robot/microduck/scene_apartment.xml";
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]

@@ -360,8 +360,12 @@ def serve(connection):
     camera.distance = 0.95
     camera.azimuth = 135.0
     camera.elevation = -20.0
-    spawn = snapshot.qpos[:3].copy()
-    previous = spawn
+    with snapshot_lock:
+        mujoco.mj_forward(model, snapshot)
+        previous = snapshot.xpos[trunk_id].copy()
+    # The robot does not spawn at the world origin in every scene (the
+    # apartment's rooms are elsewhere), so aim at it before the first frame.
+    camera.lookat[:] = previous
     actions = mujoco.mjtMouse
     rgba = np.empty((HEIGHT, WIDTH, 4), dtype=np.uint8)
     period = 1.0 / FPS

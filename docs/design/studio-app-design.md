@@ -171,11 +171,12 @@ still shows the official rows but cannot run them: a start then needs at least
 one local walking, standing or sit-stand model, and says which base is missing.
 Ground pick and both kicks stay optional; the runtime requires one of the three
 base policies and treats the rest as triggered behaviors. The same discovery
-points the custom-scene field at the runtime's inference scene
-(`…/wonderduck/robot/wonderduck/mujoco/scene_visual.xml`) when it exists, so a
-run opens in the checkered room the official app shows rather than the bare
-training plane `infer_policy.py` falls back to; the user can clear or replace
-the path. **Checkpoint
+points the custom-scene field at the runtime's apartment scene
+(`…/robot/microduck/scene_apartment.xml`) when it exists. That scene wraps the
+lightweight deployment robot — about 215k vertices, against 2.64M in the
+training export, which renders at roughly a third of the frame rate — so a run
+opens in a room rather than the bare training plane `infer_policy.py` falls
+back to; the user can clear or replace the path. **Checkpoint
 simulation** is a single panel over the model library: one `.pt` record is
 resolved, its recorded task selects the policy slot, and the backend exports it
 before the run. Both modes share the collapsible advanced block: repository
