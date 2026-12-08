@@ -406,13 +406,34 @@ async fn resolve(ids: Vec<String>) -> std::result::Result<Vec<ResolvedModel>, St
         .map_err(|failure| failure.coded())
 }
 
+fn official_slots(official: &[Option<String>]) -> ViewerSlots {
+    let mut slots = ViewerSlots::default();
+    for (index, path) in official.iter().enumerate() {
+        if let Some(path) = path {
+            slots.set(
+                index,
+                ViewerSlot {
+                    path: path.clone(),
+                    task: None,
+                },
+            );
+        }
+    }
+    slots
+}
+
+fn has_base(onnx: &[Option<String>], official: &[Option<String>]) -> bool {
+    (0..3).any(|index| onnx[index].is_some() || official[index].is_some())
+}
+
 async fn prepare_request(
     picked: Vec<(usize, String)>,
+    official: Vec<Option<String>>,
     options: LaunchOptions,
 ) -> std::result::Result<ViewerRequest, String> {
     let ids = picked.iter().map(|(_, id)| id.clone()).collect();
     let resolved = resolve(ids).await?;
-    let mut slots = ViewerSlots::default();
+    let mut slots = official_slots(&official);
     for ((index, _), model) in picked.iter().zip(resolved) {
         slots.set(*index, slot_of(model));
     }
@@ -458,6 +479,7 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
     let (mode, set_mode) = signal(Mode::Onnx);
     let (models, set_models) = signal(Vec::<ModelRecord>::new());
     let (onnx, set_onnx) = signal(vec![Option::<String>::None; 6]);
+    let (official, set_official) = signal(vec![Option::<String>::None; 6]);
     let (checkpoint, set_checkpoint) = signal(Option::<String>::None);
     let (menu, set_menu) = signal(Option::<usize>::None);
     let (checkpoint_menu, set_checkpoint_menu) = signal(false);
@@ -504,6 +526,20 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
         if let Ok(list) = api::models_list(None).await {
             set_models.set(list);
         }
+    });
+
+    spawn_local(async move {
+        let Ok(found) = api::viewer_defaults().await else {
+            return;
+        };
+        if let Some(project) = found.project {
+            set_rl_root.update(|root| {
+                if root.trim().is_empty() {
+                    *root = project;
+                }
+            });
+        }
+        set_official.set(found.models);
     });
 
     {
@@ -677,13 +713,14 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
         } else {
             None
         };
+        let onnx = onnx.get_untracked();
         let picked: Vec<(usize, String)> = onnx
-            .get_untracked()
-            .into_iter()
+            .iter()
             .enumerate()
-            .filter_map(|(index, id)| id.map(|id| (index, id)))
+            .filter_map(|(index, id)| id.clone().map(|id| (index, id)))
             .collect();
-        if checkpoint_id.is_none() && !picked.iter().any(|(index, _)| *index < 3) {
+        let official = official.get_untracked();
+        if checkpoint_id.is_none() && !has_base(&onnx, &official) {
             set_error.set(Some(text.start_needs_base.to_owned()));
             return;
         }
@@ -713,7 +750,7 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
         spawn_local(async move {
             let prepared = match checkpoint_id {
                 Some(id) => prepare_checkpoint(id, options).await,
-                None => prepare_request(picked, options).await,
+                None => prepare_request(picked, official, options).await,
             };
             match prepared {
                 Ok(request) => match api::viewer_start(request).await {
@@ -784,13 +821,14 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
         } else {
             None
         };
+        let onnx = onnx.get_untracked();
         let picked: Vec<(usize, String)> = onnx
-            .get_untracked()
-            .into_iter()
+            .iter()
             .enumerate()
-            .filter_map(|(index, id)| id.map(|id| (index, id)))
+            .filter_map(|(index, id)| id.clone().map(|id| (index, id)))
             .collect();
-        if checkpoint_id.is_none() && !picked.iter().any(|(index, _)| *index < 3) {
+        let official = official.get_untracked();
+        if checkpoint_id.is_none() && !has_base(&onnx, &official) {
             set_toast.set(Some(text.start_needs_base.to_owned()));
             return;
         }
@@ -813,7 +851,7 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
         spawn_local(async move {
             let prepared = match checkpoint_id {
                 Some(id) => prepare_checkpoint(id, options).await,
-                None => prepare_request(picked, options).await,
+                None => prepare_request(picked, official, options).await,
             };
             match prepared {
                 Ok(request) => match api::viewer_preview(request).await {

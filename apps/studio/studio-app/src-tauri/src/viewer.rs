@@ -57,6 +57,26 @@ pub struct ViewerSlots {
     pub kick_right: Option<ViewerSlot>,
 }
 
+/// Official policies and a runtime project found in a local WonderRL
+/// installation, in the six slot order the UI uses.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ViewerDefaults {
+    #[serde(default)]
+    pub project: Option<String>,
+    #[serde(default)]
+    pub models: Vec<Option<String>>,
+}
+
+const OFFICIAL_MODELS: [&str; 6] = [
+    "walk/velocity.onnx",
+    "stand/stand.onnx",
+    "sitstand/sitstand.onnx",
+    "groundpick/ground_pick.onnx",
+    "kickL/ball_kick_left.onnx",
+    "kickR/ball_kick_right.onnx",
+];
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ViewerRequest {
@@ -401,6 +421,49 @@ impl ResolvedModels {
             kick_right: slot_model(slots.kick_right.as_ref(), root, python, exports)?,
         })
     }
+}
+
+/// Discover the official policies and runtime project of a local WonderRL
+/// installation. Nothing is copied; the paths are used as they are.
+pub fn defaults() -> ViewerDefaults {
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    discover(&home.join(".config/WonderRL"))
+}
+
+fn discover(config: &Path) -> ViewerDefaults {
+    let models = OFFICIAL_MODELS
+        .iter()
+        .map(|relative| {
+            let path = config.join("official-models").join(relative);
+            path.is_file().then(|| path.to_string_lossy().into_owned())
+        })
+        .collect();
+    ViewerDefaults {
+        project: newest_project(&config.join("runtimes")),
+        models,
+    }
+}
+
+fn newest_project(runtimes: &Path) -> Option<String> {
+    let mut newest: Option<(std::time::SystemTime, PathBuf)> = None;
+    for entry in std::fs::read_dir(runtimes).ok()?.flatten() {
+        let project = entry.path().join("project");
+        if !project.join("scripts/infer_policy.py").is_file()
+            || !project.join(".venv/bin/python").is_file()
+        {
+            continue;
+        }
+        let modified = entry
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .unwrap_or(std::time::UNIX_EPOCH);
+        if newest.as_ref().is_none_or(|(time, _)| modified > *time) {
+            newest = Some((modified, project));
+        }
+    }
+    newest.map(|(_, project)| project.to_string_lossy().into_owned())
 }
 
 fn auto_csv(root: &Path) -> Result<PathBuf> {
@@ -1069,6 +1132,37 @@ mod tests {
         assert!(spec.command.contains("--walking"));
         assert!(spec.command.contains("--lin-vel-x 0.1"));
         assert!(spec.command.contains("--new-cmd-obs"));
+    }
+
+    #[test]
+    fn official_models_and_project_are_discovered() {
+        let directory = tempfile::tempdir().unwrap();
+        let config = directory.path();
+        for relative in OFFICIAL_MODELS {
+            let path = config.join("official-models").join(relative);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, b"x").unwrap();
+        }
+        let project = config.join("runtimes/wonderduck-abc/project");
+        std::fs::create_dir_all(project.join("scripts")).unwrap();
+        std::fs::create_dir_all(project.join(".venv/bin")).unwrap();
+        std::fs::write(project.join("scripts/infer_policy.py"), b"# fake\n").unwrap();
+        std::fs::write(project.join(".venv/bin/python"), b"# fake\n").unwrap();
+
+        let found = discover(config);
+        assert_eq!(found.models.len(), 6);
+        assert!(found.models.iter().all(Option::is_some));
+        let expected = project.to_string_lossy().into_owned();
+        assert_eq!(found.project.as_deref(), Some(expected.as_str()));
+    }
+
+    #[test]
+    fn a_missing_wonderl_installation_yields_no_defaults() {
+        let directory = tempfile::tempdir().unwrap();
+        let found = discover(&directory.path().join("WonderRL"));
+        assert_eq!(found.models.len(), 6);
+        assert!(found.models.iter().all(Option::is_none));
+        assert_eq!(found.project, None);
     }
 
     #[cfg(unix)]
