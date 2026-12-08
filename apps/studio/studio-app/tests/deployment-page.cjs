@@ -29,7 +29,10 @@ async function run() {
         if(command==="nearby_robots") return window.scanned++===0?{devices:19,unnamed:13,robots:[]}:{devices:2,unnamed:0,robots:[{name:"duck-offline",address:null,needs_wifi:true},{name:"duck-test",address:"192.0.2.10",needs_wifi:false}]};
         if(command==="robot_wifi") {
           if(args.name!=="duck-offline") throw Error("wrong robot");
-          if(args.action==="scan") return {networks:["Test Wi-Fi"]};
+          if(args.action==="scan") {
+            await new Promise(resolve=>{window.finishWifiScan=resolve;});
+            return {networks:["Test Wi-Fi"]};
+          }
           if(args.action==="status") throw {code:1001,message:"Bluetooth timed out"};
           window.joined=args;
           return {state:"connected",ip4:"192.0.2.42"};
@@ -72,8 +75,12 @@ async function run() {
     await robots.last().waitFor();
     await dialog.getByRole("button",{name:/配置 Wi-Fi|Set up Wi-Fi/}).first().click({timeout:3000});
     await dialog.getByRole("button",{name:/查看网络状态|Check network status/}).click();
-    await dialog.getByText("[1001] Bluetooth timed out").waitFor();
+    await dialog.locator(".wifi-setup fieldset [role=status]").filter({hasText:"[1001] Bluetooth timed out"}).waitFor();
     await dialog.getByRole("button",{name:/扫描网络|Scan networks/}).click();
+    const scanning=dialog.getByRole("button",{name:/正在扫描网络|Scanning networks/});
+    await scanning.waitFor();
+    assert.equal(await scanning.isDisabled(),true);
+    await page.evaluate(()=>window.finishWifiScan());
     await dialog.locator(".wifi-setup select").selectOption("Test Wi-Fi");
     await dialog.locator(".wifi-setup input[type=password]").first().fill("test-password");
     await dialog.getByRole("button",{name:/加入网络|Join network/}).click();

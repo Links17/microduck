@@ -844,12 +844,14 @@ fn WifiSetup(
     let pin = RwSignal::new(String::new());
     let setup = RwSignal::new(String::new());
     let message = RwSignal::new(String::new());
+    let scan_pending = RwSignal::new(false);
     let networks = RwSignal::new(Vec::<String>::new());
     let run = move |action: &'static str| {
         if busy.get_untracked() {
             return;
         }
         busy.set(true);
+        scan_pending.set(action == "scan");
         message.set(
             locale
                 .get()
@@ -904,6 +906,7 @@ fn WifiSetup(
                 }
                 Err(e) => message.set(e.coded()),
             }
+            scan_pending.set(false);
             busy.set(false);
         });
     };
@@ -911,7 +914,8 @@ fn WifiSetup(
         <div class="wifi-setup"><button type="button" class="secondary" on:click=move |_|open.update(|v| *v = !*v)>{move||locale.get().pick("配置 Wi-Fi","Set up Wi-Fi")}</button>
         <Show when=move||open.get()><fieldset disabled=move||busy.get()>
             <button type="button" class="secondary" on:click=move |_|run("status")>{move||locale.get().pick("查看网络状态","Check network status")}</button>
-            <button type="button" class="secondary" on:click=move |_|run("scan")>{move||locale.get().pick("扫描网络","Scan networks")}</button>
+            <button type="button" class="secondary" on:click=move |_|run("scan")>{move||if scan_pending.get(){locale.get().pick("正在扫描网络…","Scanning networks…")}else{locale.get().pick("扫描网络","Scan networks")}}</button>
+            <p role="status" aria-live="polite" class="wifi-feedback">{move||message.get()}</p>
             <select aria-label="Wi-Fi" on:change=move|e|ssid.set(event_target_value(&e))><option value="">{move||locale.get().pick("选择网络","Select a network")}</option>{move||networks.get().into_iter().map(|name|view!{<option value=name.clone()>{name.clone()}</option>}).collect_view()}</select>
             <label class="field">"SSID"<input prop:value=move||ssid.get() on:input=move|e|ssid.set(event_target_value(&e))/></label>
             <label class="field">{move||locale.get().pick("Wi-Fi 密码（开放网络留空）","Wi-Fi password (leave blank for open networks)")}<input type="password" autocomplete="off" prop:value=move||password.get() on:input=move|e|password.set(event_target_value(&e))/></label>
@@ -920,6 +924,6 @@ fn WifiSetup(
             <label class="field">{move||locale.get().pick("标签设置码","Label setup code")}<input type="password" autocomplete="off" prop:value=move||setup.get() on:input=move|e|setup.set(event_target_value(&e))/></label>
             <button class="secondary" type="button" disabled=move||setup.get().is_empty() on:click=move |_|run("authorize")>{move||locale.get().pick("保存设置码","Save setup code")}</button></details>
             <button type="button" class="primary" disabled=move||ssid.get().is_empty() on:click=move |_|run("join")>{move||locale.get().pick("加入网络","Join network")}</button>
-        </fieldset><p role="status">{move||message.get()}</p></Show></div>
+        </fieldset></Show></div>
     }
 }

@@ -2846,3 +2846,5 @@ button:focus-visible {
 }
 .wifi-setup .field { display: grid; gap: 4px; }
 .wifi-setup select, .wifi-setup input { width: 100%; box-sizing: border-box; }
+.wifi-feedback { margin: 0; overflow-wrap: anywhere; }
+.wifi-feedback:empty { display: none; }
