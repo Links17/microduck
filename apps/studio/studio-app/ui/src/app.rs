@@ -56,6 +56,12 @@ pub(crate) fn panel_icon(panel: Panel) -> impl IntoView {
 
 #[component]
 pub fn App() -> impl IntoView {
+    let (thumbnail, set_thumbnail) = signal(None::<String>);
+    spawn_local(async move {
+        if let Ok(image) = api::product_thumbnail().await {
+            set_thumbnail.set(image);
+        }
+    });
     let (entered, set_entered) = signal(false);
     let handoff = RwSignal::new(None::<api::ModelRecord>);
     provide_context(handoff);
@@ -192,6 +198,7 @@ pub fn App() -> impl IntoView {
                                         <circle cx="60" cy="40" r="1.6" fill="#B9BEC7" />
                                         <rect x="56" y="14" width="8" height="6" rx="3" fill="#2B2D33" />
                                     </svg>
+                                    {move || thumbnail.get().map(|src| view! { <img src=src alt="" /> })}
                                 </span>
                                 <span class="rail-product-name">
                                     {move || catalog(locale.get()).products.name}

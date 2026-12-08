@@ -2641,3 +2641,28 @@ button:focus-visible {
 .model-detail > .field::after { content: ""; position: absolute; right: 18px; bottom: 17px; width: 7px; height: 7px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); pointer-events: none }
 .model-detail .session-facts dt, .model-detail .session-facts dd { font-weight: 450; letter-spacing: normal; text-transform: none }
 .model-detail > .form-actions .primary { color: white }
+.rail-product-art img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover }
+.frame:has(.models-panel) { padding-block:12px }
+.model-detail > .form-actions { padding-bottom:0 }
+.model-detail > .form-actions button { padding-block:0; background:transparent }
+.model-detail > .form-actions .primary { background:var(--accent) }
+.model-detail > .form-actions button:has(svg), .model-import-dialog button[type=submit] { display:inline-flex; align-items:center; justify-content:center; gap:6px }
+.model-detail > .form-actions svg, .model-import-dialog button[type=submit] svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linejoin:round; stroke-linecap:round }
+.model-record-dialog .form-actions .ghost { color:var(--accent) }
+.model-record-dialog .field input { height:35px; background:var(--surface-2); padding:0 12px }
+.modal-backdrop:has(.model-record-dialog) { background:rgba(0,0,0,.55) }
+.model-record-dialog { box-shadow:0 5px 18px rgba(0,0,0,.25) }
+.model-record-dialog .form-actions { margin-inline:-22px; padding-inline:16px; padding-top:12px }
+.model-record-dialog:has(input) { min-height:198px }
+.model-record-dialog:has(input) .field { flex:none }
+.model-record-dialog .field > span { font-size:12px; letter-spacing:normal }
+.model-import-toast { position:fixed; left:50%; top:10px; transform:translateX(-50%); display:flex; align-items:center; gap:8px; max-width:80vw; margin:0; padding:8px 12px; border:1px solid var(--border); border-radius:8px; background:var(--surface); color:var(--text); font-size:13px; font-weight:600 }
+.model-task-note { margin: -8px 0 0; font-size:12px; color:var(--muted) }
+.model-export-dialog button[type=submit] { display:inline-flex; align-items:center; gap:6px }
+.model-export-dialog button[type=submit] svg { width:16px; fill:none; stroke:currentColor; stroke-width:1.8 }
+.model-export-dialog details > summary { display:flex; justify-content:space-between; font-weight:650; cursor:pointer }
+.model-export-dialog summary::-webkit-details-marker { display:none }
+.model-export-dialog summary::after { content:""; width:7px; height:7px; margin-right:8px; border-right:2px solid var(--muted); border-bottom:2px solid var(--muted); transform:rotate(45deg) }
+.model-export-dialog details[open] summary::after { transform:rotate(225deg) }
+.model-export-dialog details .field { margin:8px 0 12px }
+.model-project-actions { display:flex; align-items:center; justify-content:space-between }

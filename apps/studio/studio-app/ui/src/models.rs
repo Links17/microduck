@@ -134,6 +134,7 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) ->
     let (files_open, set_files_open) = signal(false);
     let (name_edit, set_name_edit) = signal(String::new());
 
+    let (edit_runtime, set_edit_runtime) = signal(false);
     let (remote, set_remote) = signal(false);
     let (root, set_root) = signal(String::new());
     let (uv, set_uv) = signal(String::new());
@@ -154,6 +155,17 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) ->
 
     let (busy, set_busy) = signal(false);
     let (error, set_error) = signal(Option::<String>::None);
+    Effect::new(move |_| {
+        if dialog.get() == Some(ModelDialog::Import)
+            && error.get().is_some()
+            && let Ok(timer) = leptos::leptos_dom::helpers::set_timeout(
+                move || set_error.set(None),
+                std::time::Duration::from_secs(4),
+            )
+        {
+            on_cleanup(move || timer.clear());
+        }
+    });
 
     let (tasks, set_tasks) = signal(Vec::<String>::new());
     let (candidates, set_candidates) = signal(None::<Vec<String>>);
@@ -250,8 +262,20 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) ->
             return;
         }
         set_error.set(None);
-        set_busy.set(true);
         let path = import_path.get();
+        if path.trim().is_empty() {
+            set_error.set(Some(
+                locale
+                    .get()
+                    .pick(
+                        "请输入模型文件的绝对路径。",
+                        "Enter the absolute path to the model file.",
+                    )
+                    .to_owned(),
+            ));
+            return;
+        }
+        set_busy.set(true);
         let label = blank(import_name.get());
         let picked_slot = slot.get();
         spawn_local(async move {
@@ -312,6 +336,10 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) ->
             return;
         }
         set_error.set(None);
+        if !remote.get() && tasks.get().is_empty() {
+            browse(ModelFileChoice::Project, set_root);
+            return;
+        }
         set_exporting.set(true);
         let picked = selected
             .get()
@@ -430,12 +458,20 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) ->
                                         .map(|record| {
                                             let current = record.clone();
                                             let remove_record = record.clone();
+                                            let publish_record = record.clone();
                                             let active = move || selected.get().is_some_and(|picked| picked.id == current.id);
                                             view! {
                                                 <div class="model-list-item"><button
                                                     type="button"
                                                     class="model-row"
                                                     class:active=active
+                                                    on:contextmenu=move |event| {
+                                                        if publish_record.kind == ModelKind::Onnx {
+                                                            event.prevent_default();
+                                                            choose(publish_record.clone());
+                                                            open(ModelDialog::Publish);
+                                                        }
+                                                    }
                                                     on:click=move |_| choose(record.clone())
                                                 >
                                                     <span class="model-name">{record.name.clone()}</span>
@@ -454,7 +490,7 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) ->
                         }}
 
                         {move || error.get().map(|message| view! {
-                            <p class="error-banner" role="alert">{message}</p>
+                            <p class="error-banner" role="alert" hidden=move || dialog.get().is_some()>{message}</p>
                         })}
                     </div>
 
@@ -503,7 +539,6 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) ->
                                             });
                                         }>{move || locale.get().pick("复制路径","Copy path")}</button>
 
-                                        {(!is_checkpoint).then(||view!{<button class="secondary" on:click=move |_| open(ModelDialog::Publish)>{text.publish_title}</button>})}
                                     </details>
                                     <div class="form-actions">
                                         <button type="button" class="ghost" on:click=move |_| open(ModelDialog::Rename)>{text.rename}</button>
@@ -514,8 +549,8 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) ->
                                         })}
                                         <button type="button" class="secondary" on:click=move |_| {
                                             if is_checkpoint {open(ModelDialog::Export);set_deploy_export.set(true);} else {navigate(deployment.clone(),Panel::Deploy);}
-                                        }>{move || if is_checkpoint {locale.get().pick("导出后部署","Export and deploy")} else {locale.get().pick("部署到机器人","Deploy to robot")}}</button>
-                                        <button type="button" class="primary" on:click=move |_| navigate(simulation.clone(),Panel::Simulate)>{move || if is_checkpoint {locale.get().pick("Checkpoint 仿真","Checkpoint simulation")}else{locale.get().pick("仿真","Simulate")}}</button>
+                                        }>{crate::app::panel_icon(Panel::Deploy)}{move || if is_checkpoint {locale.get().pick("导出后部署","Export and deploy")} else {locale.get().pick("部署到机器人","Deploy to robot")}}</button>
+                                        <button type="button" class="primary" on:click=move |_| navigate(simulation.clone(),Panel::Simulate)>{crate::app::panel_icon(Panel::Simulate)}{move || if is_checkpoint {locale.get().pick("Checkpoint 仿真","Checkpoint simulation")}else{locale.get().pick("仿真","Simulate")}}</button>
                                     </div>
                                 }.into_any()
                             }
@@ -581,9 +616,9 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) ->
                             <p class="model-trust-note">{move || locale.get().pick("请导入可信文件，并保留模型目录及关联文件。","Import trusted files and keep the model directory and associated files.")}</p>
                             <div class="form-actions"><button type="button" class="ghost" on:click=move |_| set_dialog.set(None)>{move || copy.get().cancel}</button>
                                 <button type="submit" class="primary" disabled=move || busy.get()>
-                                    {move || if busy.get() { copy.get().importing } else { copy.get().import }}
+                                    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12h15m-7-7 7 7-7 7"/></svg>{move || if busy.get() { copy.get().importing } else { copy.get().import }}
                                 </button>                        </div>
-                        </form>{move || error.get().map(|message| view! { <p role="alert" class="error-banner">{message}</p> })}
+                        </form>{move || error.get().map(|message| view! { <p role="alert" class="model-import-toast"><span aria-hidden="true">"ⓘ"</span>{message}</p> })}
                     </div></div>
                 })}
                 {move || (dialog.get()==Some(ModelDialog::Export)).then(|| view! {
@@ -607,7 +642,7 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) ->
                             <button type="button" class="folder-picker" aria-label=move || locale.get().pick("浏览","Browse") disabled=move || remote.get() on:click=move |_| browse(ModelFileChoice::Checkpoint,set_checkpoint)>{folder_icon()}</button>
                             </label>
                             <label class="field"><span>{move || copy.get().task}</span>
-                                {move || if tasks.get().is_empty() || remote.get() {
+                                {move || if remote.get() {
                                     view! { <input prop:value=move || task.get() on:input=move |ev| set_task.set(event_target_value(&ev)) /> }.into_any()
                                 } else {
                                     let mut options=tasks.get();
@@ -622,13 +657,17 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) ->
                                     </select> }.into_any()
                                 }}
                             </label>
-                            <details><summary>{move || locale.get().pick("任务详情","Task details")}</summary><p>{move || task.get()}</p></details>
+                            <p class="model-task-note">{move || if tasks.get().is_empty() {locale.get().pick("准备运行环境后可选择训练任务。","Prepare the runtime to select a training task.").to_owned()} else {task.get()}}</p>
                             <label class="field model-file-picker"><span>{move || locale.get().pick("保存位置", "Save location")}</span>
                                 <input type="text" placeholder=move || locale.get().pick("选择 .onnx 文件的保存位置","Choose where to save the .onnx file") prop:value=move || output.get() on:input=move |ev| set_output.set(event_target_value(&ev)) />
                             <button type="button" class="folder-picker" aria-label=move || locale.get().pick("浏览","Browse") on:click=move |_| browse(ModelFileChoice::SaveOnnx,set_output)>{folder_icon()}</button>
                             </label>
                             <details><summary>{move || locale.get().pick("高级选项", "Advanced options")}</summary>
-                            <div class="chips">
+                            <div class="model-project-actions">
+                                <button type="button" class="ghost" on:click=move |_| browse(ModelFileChoice::Project,set_root)>{move || locale.get().pick("选择已有项目","Choose existing project")}</button>
+                                <button type="button" class="ghost" aria-label=move || locale.get().pick("运行环境设置","Runtime settings") aria-expanded=move || edit_runtime.get().to_string() on:click=move |_| set_edit_runtime.update(|v| *v = !*v)>"⋯"</button>
+                            </div>
+                            <div hidden=move || !edit_runtime.get()><div class="chips">
                                 <button
                                     type="button"
                                     class="chip"
@@ -678,6 +717,7 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) ->
                                     />
                                 </label>
                             })}
+                            </div>
                             <button type="button" class="secondary" disabled=move || remote.get() on:click=move |_| {
                                 let project = root.get();
                                 spawn_local(async move {
@@ -696,7 +736,7 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) ->
                             <label class="field"><span>{move || locale.get().pick("或 W&B 运行路径", "Or W&B run path")}</span>
                                 <input type="text" placeholder="entity/project/run_id" prop:value=move || wandb.get() on:input=move |ev| set_wandb.set(event_target_value(&ev)) />
                             </label>
-                            <label class="field">
+                            <label class="field model-file-picker">
                                 <span>{move || copy.get().motion_file}</span>
                                 <input
                                     type="text"
@@ -704,7 +744,7 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) ->
                                     placeholder=move || copy.get().motion_file_hint
                                     on:input=move |event| set_motion_file.set(event_target_value(&event))
                                 />
-                            <button type="button" class="ghost" disabled=move || remote.get() on:click=move |_| browse(ModelFileChoice::Motion,set_motion_file)>{move || locale.get().pick("浏览","Browse")}</button>
+                            <button type="button" class="folder-picker" aria-label=move || locale.get().pick("浏览","Browse") disabled=move || remote.get() on:click=move |_| browse(ModelFileChoice::Motion,set_motion_file)>{folder_icon()}</button>
                             </label>
                             </details>
                         </div>
@@ -714,7 +754,7 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) ->
                                 class="primary"
                                 disabled=move || exporting.get()
                             >
-                                {move || if exporting.get() { copy.get().exporting } else { copy.get().export }}
+                                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12h15m-7-7 7 7-7 7"/></svg>{move || if exporting.get() { copy.get().exporting } else if tasks.get().is_empty() && !remote.get() { locale.get().pick("准备导出环境","Prepare export environment") } else { copy.get().export }}
                             </button>
                         </div>
                     </form>
