@@ -46,6 +46,18 @@ async function run() {
     });
     await page.goto("http://127.0.0.1:"+server.address().port);
     await page.locator(".product-card").click();
+    const geometry = () => page.evaluate(() => {
+      const selectors = [".rail", ".rail-product", ".rail-nav", ".stage"];
+      return selectors.map(selector => {
+        const {x, y, width, height} = document.querySelector(selector).getBoundingClientRect();
+        return [x, y, width, height];
+      });
+    });
+    const initialGeometry = await geometry();
+    for (const item of await page.locator(".rail-item").all()) {
+      await item.click();
+      assert.deepEqual(await geometry(), initialGeometry, "Navigation moved the workspace frame");
+    }
     await page.locator(".rail-item").last().click();
     const panel=page.locator(".console-deploy");
     assert.equal(await panel.locator(".slot-card").count(),6);

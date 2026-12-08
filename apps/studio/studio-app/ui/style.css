@@ -2559,7 +2559,6 @@ button:focus-visible {
 .model-toolbar .primary { color: #fff; min-width: 100px }
 .model-toolbar .secondary { min-width: 116px; background: transparent }
 .model-toolbar svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
-.frame:has(.models-panel) .rail-head { height: 98px }
 
 /* Keep fixed dialogs relative to the window after the panel entry animation. */
 .stage > .models-panel { animation-fill-mode: backwards }
@@ -2656,7 +2655,6 @@ button:focus-visible {
 .model-detail .session-facts dt, .model-detail .session-facts dd { font-weight: 450; letter-spacing: normal; text-transform: none }
 .model-detail > .form-actions .primary { color: white }
 .rail-product-art img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover }
-.frame:has(.models-panel) { padding-block:12px }
 .model-detail > .form-actions { padding-bottom:0 }
 .model-detail > .form-actions button { padding-block:0; background:transparent }
 .model-detail > .form-actions .primary { background:var(--accent) }
@@ -2734,9 +2732,6 @@ button:focus-visible {
 .model-select { position:relative }
 .model-select select { width:100% }
 .model-select select[aria-expanded=true] { border-color:var(--accent) }
-.frame:has(.models-panel) { padding-top:10px; gap:10px }
-.frame:has(.models-panel) > .rail { width:232px; padding-inline:16px }
-.frame:has(.models-panel) > :is(.rail,.stage) { box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--text) 9%,transparent) }
 .stage > .models-panel { padding-top:26px }
 .model-detail h2 { margin-bottom:12px }
 .model-detail .form-actions { padding-top:7px }
@@ -2768,9 +2763,6 @@ button:focus-visible {
 .deploy-unpick {position:absolute;right:28px;top:8px;width:22px;height:24px;padding:0;background:transparent;border:0;color:var(--muted);cursor:pointer}
 .deploy-tag {margin-right:24px}
 
-.frame:has(.console-deploy) {padding:12px;gap:12px}
-.frame:has(.console-deploy) > .rail {width:228px;padding-inline:14px}
-.frame:has(.console-deploy) .rail-head {height:96px;padding-top:48px}
 .console-deploy {padding:20px 24px 24px;font-family:"SF Pro Text",-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}
 .console-deploy .sim-head {min-height:52px}
 .console-deploy .sim-title {letter-spacing:0}
@@ -2816,8 +2808,6 @@ button:focus-visible {
 .deploy-submit {gap:7px}
 .console-deploy .deploy-submit .primary {height:34px;padding-inline:14px}
 .console-deploy .deploy-submit .primary:disabled {opacity:1;filter:none;background:color-mix(in srgb,var(--accent) 30%,var(--bg));color:var(--faint);border-color:transparent}
-.frame:has(.console-deploy) {padding-top:10px;padding-right:10px}
-.frame:has(.console-deploy) .rail-head {height:98px}
 .console-deploy {padding-top:22px;padding-right:24px}
 .console-deploy .deploy-submit .primary:disabled {background:color-mix(in srgb,var(--accent) 31%,var(--bg))}
 .official-connect,.nearby-device {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;background:var(--surface);border:1px solid var(--border);border-radius:12px}
