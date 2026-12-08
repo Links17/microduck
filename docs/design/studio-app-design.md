@@ -154,30 +154,45 @@ The studio orchestrates Python MuJoCo; it does not reimplement physics or
 rendering. Two entry points share the twin
 ([`simulation.md`](simulation.md) owns the seam).
 
-The Simulate panel is a six-slot console, matching the robot's policies:
-walking, standing, sit/stand, ground pick, left kick and right kick. Each slot
-binds an ONNX model or a `.pt` checkpoint from the local library; the screen
-auto-binds records whose task matches the slot, and a start resolves every
-chosen id to a file through `models_resolve`. The official online feed WonderRL
-defaults to has no endpoint here, so an unbound slot says so instead of
-pretending. The deploy-verification twin keeps its own controls in a collapsed
-debug accordion below the console.
+The Simulate panel has two preparation modes over one viewer. **ONNX inference**
+shows the six robot policy slots — walking, standing, sit/stand, ground pick,
+left kick and right kick — as illustrated cards. A per-slot menu offers the
+official default, the local records whose task matches that slot, and a restore
+row; a start resolves every chosen id to a file through `models_resolve` and
+needs all six. The official online feed WonderRL defaults to has no endpoint
+here, so the official rows are a visual default, not a runnable download, and a
+start says which local models are still missing. **Checkpoint simulation** is a
+single panel over the model library: one `.pt` record is resolved, its recorded
+task selects the policy slot, and the backend exports it before the run. Both
+modes share the collapsible advanced block: repository root, colourway, custom
+`.xml` scene, initial X/Y/yaw velocity, CSV capture, copy-command and the local
+process record. `viewer_preview` returns the exact command a start would use
+without launching it; the copy action puts that command on the clipboard.
 
-The **policy viewport** in the Simulate panel runs `infer_policy.py` under
+The **policy viewport** runs `infer_policy.py` under
 `src-tauri/resources/studio_viewer.py`. The bridge replaces
 `mujoco.viewer.launch_passive` with an offscreen `mujoco.Renderer` and replaces
 the terminal input with a JSON-line reader on the child's stdin. Frames travel
 to the app as top-down RGBA8 over a loopback TCP socket the Rust side opens
 before the child starts; the request for each frame is six doubles (orbit,
 pan, zoom, reset). Driving, speed, pause, push, pose, reset and colourway are
-commands on the same channel, including the `g`/`y`/`k`/`l` behavior keys. A
-window that closes mid-stream is a normal end, not a crash. Each `.pt`
-checkpoint is exported first with
+commands on the same channel, including the `g`/`y`/`k`/`l` behavior keys. The
+running screen paints those frames on a canvas under an FPS pill and puts the
+same commands on a grouped key bar (move, actions, disturbance, simulation) with
+`W`/`S`/`A`/`D`/`X`/`G`/`R`/`Q`/`E`/`Space`/`T`/`P` shortcuts; its log card
+follows the newest line until the user unticks it. Ending freezes the log with
+"Quit requested"/"Inference stopped." and shows the end summary; the summary
+never reads the stopped viewer. A window that closes mid-stream is a normal end,
+not a crash. Each `.pt` checkpoint is exported first with
 `scripts/export.py <task> --checkpoint-file … --onnx-file …`; the export is
-reused while it is newer than the checkpoint. A Rust scene renderer is post-v1
-and must be validated against `infer_policy.py --save-csv`.
+reused while it is newer than the checkpoint. `save_csv: "auto"` writes
+under `<root>/.studio/exports/sim-<millis>.csv`. A Rust scene renderer is
+post-v1 and must be validated against `infer_policy.py --save-csv`.
 
-The **deploy-verification twin** is `duck-body` + `robotd --sim`.
+The **deploy-verification twin** is `duck-body` + `robotd --sim`. Its
+`sim_start`/`sim_stop`/`sim_status` commands and the runtime supervisor remain,
+but the simulation page no longer embeds their controls; it is exercised from
+`studio-probe` and tests rather than the policy console.
 
 `studio-runtime::Simulation` starts the twin's two halves in the order that matters:
 the MuJoCo body first, then the daemon, both supervised. It reserves the body
@@ -280,22 +295,24 @@ person confirms.
 ## Local profile and environment check
 
 The window uses a macOS overlay title bar (`titleBarStyle: Overlay`,
-`hiddenTitle`): the topbar is a drag region and leaves room for the native
+`hiddenTitle`): the rail's head is a drag region and leaves room for the native
 traffic lights. Before the workbench, the product-selection screen presents one
-Microduck card; entering the workbench, and the topbar's back chip, move between
-the two without recreating the shell.
+Microduck card; entering the workbench, and the rail head's back chip, move
+between the two without recreating the shell. Inside the workbench the rail
+holds the brand, the current product, the four panel entries and a status button
+that opens the Connect dialog.
 
-The title bar carries a name kept in `<data>/profile.json` and nothing else: no
-account, no token, no network. Saving an empty name returns the shell to a
+The rail's foot carries a name kept in `<data>/profile.json` and nothing else:
+no account, no token, no network. Saving an empty name returns the shell to a
 guest. WonderRL's Hiwonder sign-in has no counterpart because the studio does
 not join that service.
 
-The Simulate panel can check the paths a start would use before it starts:
-repository, `.venv`, `duck-body` (executable), `robotd` (executable), the params
-file and `libonnxruntime` (explicit or discovered). Each row is a fact with an
-absolute path and ready/missing, so "the body did not start" has an answer
-before the process exists. The Python runtime itself is still user-provided;
-the installer component work remains post-v1.
+The environment-check commands (`environment_check`) still report the
+repository, `.venv`, `duck-body`, `robotd`, params and `libonnxruntime` as
+absolute paths with ready/missing, so "the body did not start" has an answer
+before the process exists; the policy console does not show that table. The
+Python runtime itself is still user-provided; the installer component work
+remains post-v1.
 
 ## Packaging
 

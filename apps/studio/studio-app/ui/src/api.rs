@@ -141,64 +141,6 @@ pub struct OdomView {
     pub yaw: f64,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct SimRequest {
-    pub rl_root: String,
-    pub robotd: String,
-    pub params: String,
-    pub scene: Option<String>,
-    pub ort: Option<String>,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct SimFacts {
-    pub body_port: u16,
-    pub socket: String,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct SimStart {
-    pub simulation: SimFacts,
-    pub session: Option<SessionFacts>,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct SimStopped {
-    pub session: Option<SessionFacts>,
-}
-
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub enum SimPhase {
-    #[default]
-    Stopped,
-    Running,
-    Failed,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct SimLogs {
-    pub body: Vec<String>,
-    pub robot: Vec<String>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct SimStatus {
-    pub running: bool,
-    pub body: SimPhase,
-    pub robot: SimPhase,
-    pub body_health: bool,
-    pub robot_health: bool,
-    pub facts: Option<SimFacts>,
-    pub logs: SimLogs,
-}
-
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResolvedModel {
@@ -303,32 +245,6 @@ pub struct FramePayload {
     pub jpeg: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct ModelShape {
-    pub path: String,
-    pub contract: String,
-    pub observation: usize,
-    pub action: usize,
-    pub recurrent: bool,
-    pub layers: Option<usize>,
-    pub hidden: Option<usize>,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct RecordingStarted {
-    pub path: String,
-    pub generation: u64,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct RecordingSummary {
-    pub path: String,
-    pub rows: u64,
-}
-
 #[derive(Serialize)]
 struct ConnectArgs {
     request: ConnectRequest,
@@ -337,21 +253,6 @@ struct ConnectArgs {
 #[derive(Serialize)]
 struct IntentArgs {
     request: IntentRequest,
-}
-
-#[derive(Serialize)]
-struct SimArgs {
-    request: SimRequest,
-}
-
-#[derive(Serialize)]
-struct ModelArgs {
-    path: String,
-}
-
-#[derive(Serialize)]
-struct RecordingArgs {
-    path: String,
 }
 
 #[derive(Serialize)]
@@ -394,30 +295,6 @@ pub async fn set_skill(request: SkillEdit) -> Result<IntentOutcome, UiError> {
 
 pub async fn remove_skill(name: String) -> Result<IntentOutcome, UiError> {
     invoke("robot_remove_skill", RemoveSkillArgs { name }).await
-}
-
-pub async fn sim_start(request: SimRequest) -> Result<SimStart, UiError> {
-    invoke("sim_start", SimArgs { request }).await
-}
-
-pub async fn sim_stop() -> Result<SimStopped, UiError> {
-    invoke_no_args("sim_stop").await
-}
-
-pub async fn sim_status() -> Result<SimStatus, UiError> {
-    invoke_no_args("sim_status").await
-}
-
-pub async fn inspect_model(path: String) -> Result<ModelShape, UiError> {
-    invoke("inspect_model", ModelArgs { path }).await
-}
-
-pub async fn start_recording(path: String) -> Result<RecordingStarted, UiError> {
-    invoke("start_recording", RecordingArgs { path }).await
-}
-
-pub async fn stop_recording() -> Result<Option<RecordingSummary>, UiError> {
-    invoke_no_args("stop_recording").await
 }
 
 /// Where a training run executes, mirroring `studio_runtime::TrainingTarget`.
@@ -764,34 +641,6 @@ pub async fn fetch_policy(request: FetchRequest) -> Result<FetchSummary, UiError
     invoke("fetch_policy", FetchArgs { request }).await
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct EnvironmentRequest {
-    pub rl_root: String,
-    pub robotd: String,
-    pub params: String,
-    pub ort: Option<String>,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub enum EnvironmentItem {
-    Repository,
-    Virtualenv,
-    DuckBody,
-    Robotd,
-    Params,
-    OnnxRuntime,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct EnvironmentFact {
-    pub item: EnvironmentItem,
-    pub path: String,
-    pub ok: bool,
-}
-
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Profile {
@@ -799,19 +648,8 @@ pub struct Profile {
 }
 
 #[derive(Serialize)]
-struct EnvironmentArgs {
-    request: EnvironmentRequest,
-}
-
-#[derive(Serialize)]
 struct ProfileSaveArgs {
     name: String,
-}
-
-pub async fn environment_check(
-    request: EnvironmentRequest,
-) -> Result<Vec<EnvironmentFact>, UiError> {
-    invoke("environment_check", EnvironmentArgs { request }).await
 }
 
 pub async fn profile_get() -> Result<Profile, UiError> {
@@ -829,6 +667,10 @@ struct ViewerStartArgs {
 
 pub async fn viewer_start(request: ViewerRequest) -> Result<ViewerFacts, UiError> {
     invoke("viewer_start", ViewerStartArgs { request }).await
+}
+
+pub async fn viewer_preview(request: ViewerRequest) -> Result<String, UiError> {
+    invoke("viewer_preview", ViewerStartArgs { request }).await
 }
 
 pub async fn viewer_stop() -> Result<(), UiError> {

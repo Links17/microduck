@@ -552,6 +552,15 @@ pub async fn viewer_start(
 }
 
 #[tauri::command]
+pub async fn viewer_preview(
+    state: State<'_, ViewerState>,
+    request: ViewerRequest,
+) -> Result<String, CommandError> {
+    let state = state.inner().clone();
+    blocking(move || state.preview(request)).await
+}
+
+#[tauri::command]
 pub async fn viewer_stop(state: State<'_, ViewerState>) -> Result<(), CommandError> {
     let state = state.inner().clone();
     blocking(move || state.stop()).await

@@ -1,9 +1,10 @@
 //! The policy simulation console.
 //!
-//! The screen follows the robot's six policy slots: walking, standing,
-//! sit/stand, ground pick and both kicks. A slot binds a model from the local
-//! library (ONNX or a `.pt` checkpoint); starting resolves the ids to files and
-//! hands them to the offscreen viewer. Frames come back as `sim-frame` events.
+//! Two preparation modes share one viewer: ONNX inference binds the robot's six
+//! policy slots, while checkpoint simulation selects one checkpoint from the
+//! local library. A start resolves the chosen models and hands them to the
+//! offscreen viewer; frames return as `sim-frame` events and the screen becomes
+//! the live viewport with its key-driven control bar and log.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -98,34 +99,17 @@ impl Slot {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Tab {
+enum Mode {
     Onnx,
     Checkpoint,
 }
 
-impl Tab {
-    fn kind(self) -> ModelKind {
-        match self {
-            Self::Onnx => ModelKind::Onnx,
-            Self::Checkpoint => ModelKind::Checkpoint,
-        }
-    }
-}
-
-fn defaults(models: &[ModelRecord], kind: ModelKind) -> Vec<String> {
-    Slot::ALL
-        .into_iter()
-        .map(|slot| {
-            models
-                .iter()
-                .find(|model| {
-                    model.kind == kind
-                        && model.task.as_deref().is_some_and(|task| slot.matches(task))
-                })
-                .map(|model| model.id.clone())
-                .unwrap_or_default()
-        })
-        .collect()
+#[derive(Clone, Debug)]
+struct Record {
+    project: String,
+    pid: u32,
+    time: String,
+    exit: i32,
 }
 
 fn blank(value: String) -> Option<String> {
@@ -133,7 +117,7 @@ fn blank(value: String) -> Option<String> {
     (!value.is_empty()).then_some(value)
 }
 
-fn number(value: String) -> Option<f64> {
+fn number(value: &str) -> Option<f64> {
     value
         .trim()
         .parse::<f64>()
@@ -141,206 +125,386 @@ fn number(value: String) -> Option<f64> {
         .filter(|value| value.is_finite())
 }
 
-fn count(value: String) -> Option<u64> {
-    value.trim().parse::<u64>().ok()
+fn candidates(models: &[ModelRecord], slot: Slot) -> Vec<ModelRecord> {
+    models
+        .iter()
+        .filter(|model| {
+            model.kind == ModelKind::Onnx
+                && model.task.as_deref().is_some_and(|task| slot.matches(task))
+        })
+        .cloned()
+        .collect()
 }
 
-fn slot_art(slot: Slot) -> impl IntoView {
+fn glyph(path: &'static str) -> impl IntoView {
     view! {
-        <svg viewBox="0 0 96 96" aria-hidden="true">
-            <path class="duck-tail" d="M22 50 L4 38 L16 64 Z" />
-            <ellipse class="duck-body" cx="46" cy="58" rx="28" ry="20" />
-            <circle class="duck-head" cx="68" cy="34" r="16" />
-            <path class="duck-beak" d="M81 31 L96 36 L81 42 Z" />
-            <circle class="duck-eye" cx="72" cy="30" r="2.2" />
-            <rect class="duck-leg" x="36" y="74" width="6" height="13" rx="3" />
-            <rect class="duck-leg" x="52" y="74" width="6" height="13" rx="3" />
-            {match slot {
-                Slot::KickLeft => {
-                    view! { <circle class="slot-ball" cx="12" cy="80" r="7" /> }.into_any()
-                }
-                Slot::KickRight => {
-                    view! { <circle class="slot-ball" cx="84" cy="80" r="7" /> }.into_any()
-                }
-                Slot::GroundPick => {
-                    view! { <rect class="slot-prop" x="70" y="78" width="14" height="10" rx="2" /> }
-                        .into_any()
-                }
-                _ => ().into_any(),
-            }}
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d=path />
         </svg>
     }
 }
 
+fn slot_art(slot: Slot) -> impl IntoView {
+    let index = slot.index();
+    let body = format!("slot-body-{index}");
+    let head = format!("slot-head-{index}");
+    match slot {
+        Slot::Walking => view! {
+            <svg viewBox="0 0 120 120" aria-hidden="true">
+                <defs>
+                    <linearGradient id=body.clone() x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0" stop-color="#FFC21A" />
+                        <stop offset="1" stop-color="#E9A700" />
+                    </linearGradient>
+                    <linearGradient id=head.clone() x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0" stop-color="#FFCB2C" />
+                        <stop offset="1" stop-color="#EDAB00" />
+                    </linearGradient>
+                </defs>
+                <ellipse cx="62" cy="104" rx="27" ry="5" fill="#8E9195" opacity=".42" />
+                <path d="M31 74l-10-2M33 80l-11 2" stroke="#FF8A2A" stroke-width="3" stroke-linecap="round" />
+                <g transform="rotate(-5 60 70)">
+                    <rect x="38" y="58" width="36" height="27" rx="10" fill=format!("url(#{})", body) />
+                    <rect x="43" y="70" width="26" height="14" rx="7" fill="#2B2D33" />
+                    <circle cx="49" cy="77" r="4.2" fill="#17181C" />
+                    <circle cx="66" cy="77" r="4.2" fill="#17181C" />
+                    <rect x="53" y="49" width="14" height="12" rx="4" fill="#23252B" />
+                    <rect x="39" y="15" width="42" height="40" rx="13" fill=format!("url(#{})", head) />
+                    <rect x="47" y="22" width="26" height="20" rx="6" fill="#15161A" />
+                    <circle cx="60" cy="32" r="6" fill="#2C2E35" stroke="#0C0D10" stroke-width="2" />
+                    <circle cx="59" cy="30" r="1.7" fill="#B9BEC7" />
+                    <rect x="56" y="9" width="8" height="7" rx="3" fill="#2B2D33" />
+                </g>
+                <g transform="rotate(18 46 86)">
+                    <rect x="42" y="78" width="9" height="22" rx="4.5" fill="#E9A700" />
+                    <circle cx="46" cy="80" r="6" fill="#3E4046" />
+                    <rect x="35" y="97" width="18" height="7" rx="3.5" fill="#F7A21E" />
+                </g>
+                <g transform="rotate(-24 74 88)">
+                    <rect x="69" y="78" width="9" height="22" rx="4.5" fill="#E9A700" />
+                    <circle cx="73" cy="80" r="6" fill="#3E4046" />
+                    <rect x="65" y="97" width="18" height="7" rx="3.5" fill="#F7A21E" />
+                </g>
+                <path d="M28 92c-7-5-11-10-13-16" stroke="#45E36B" stroke-width="4" stroke-linecap="round" fill="none" />
+                <path d="M15 76l-3 4 5 3" stroke="#45E36B" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+            </svg>
+        }.into_any(),
+        Slot::Standing => view! {
+            <svg viewBox="0 0 120 120" aria-hidden="true">
+                <defs>
+                    <linearGradient id=body.clone() x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0" stop-color="#FFC21A" />
+                        <stop offset="1" stop-color="#E9A700" />
+                    </linearGradient>
+                    <linearGradient id=head.clone() x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0" stop-color="#FFCB2C" />
+                        <stop offset="1" stop-color="#EDAB00" />
+                    </linearGradient>
+                </defs>
+                <ellipse cx="60" cy="105" rx="24" ry="4.5" fill="#8E9195" opacity=".42" />
+                <rect x="45" y="80" width="10" height="21" rx="5" fill="#E9A700" />
+                <rect x="65" y="80" width="10" height="21" rx="5" fill="#E9A700" />
+                <circle cx="50" cy="82" r="6" fill="#3E4046" />
+                <circle cx="70" cy="82" r="6" fill="#3E4046" />
+                <rect x="40" y="98" width="18" height="7" rx="3.5" fill="#F7A21E" />
+                <rect x="62" y="98" width="18" height="7" rx="3.5" fill="#F7A21E" />
+                <rect x="43" y="58" width="34" height="26" rx="10" fill=format!("url(#{})", body) />
+                <rect x="47" y="70" width="26" height="14" rx="7" fill="#2B2D33" />
+                <circle cx="53" cy="77" r="4.2" fill="#17181C" />
+                <circle cx="68" cy="77" r="4.2" fill="#17181C" />
+                <rect x="53" y="49" width="14" height="12" rx="4" fill="#23252B" />
+                <rect x="39" y="15" width="42" height="40" rx="13" fill=format!("url(#{})", head) />
+                <rect x="47" y="22" width="26" height="20" rx="6" fill="#15161A" />
+                <circle cx="60" cy="32" r="6" fill="#2C2E35" stroke="#0C0D10" stroke-width="2" />
+                <circle cx="59" cy="30" r="1.7" fill="#B9BEC7" />
+                <rect x="56" y="9" width="8" height="7" rx="3" fill="#2B2D33" />
+                <path d="M27 64h-6M28 71l-7 1M93 64h6M92 71l7 1" stroke="#45E36B" stroke-width="3.4" stroke-linecap="round" />
+            </svg>
+        }.into_any(),
+        Slot::SitStand => view! {
+            <svg viewBox="0 0 120 120" aria-hidden="true">
+                <defs>
+                    <linearGradient id=body.clone() x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0" stop-color="#FFC21A" />
+                        <stop offset="1" stop-color="#E9A700" />
+                    </linearGradient>
+                    <linearGradient id=head.clone() x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0" stop-color="#FFCB2C" />
+                        <stop offset="1" stop-color="#EDAB00" />
+                    </linearGradient>
+                </defs>
+                <ellipse cx="60" cy="103" rx="29" ry="5" fill="#8E9195" opacity=".42" />
+                <path d="M35 68l-8-1M36 75l-9 2" stroke="#FF8A2A" stroke-width="3" stroke-linecap="round" />
+                <rect x="38" y="62" width="38" height="26" rx="10" fill=format!("url(#{})", body) />
+                <rect x="44" y="73" width="26" height="14" rx="7" fill="#2B2D33" />
+                <circle cx="50" cy="80" r="4.2" fill="#17181C" />
+                <circle cx="67" cy="80" r="4.2" fill="#17181C" />
+                <rect x="53" y="53" width="14" height="12" rx="4" fill="#23252B" />
+                <rect x="38" y="19" width="42" height="40" rx="13" fill=format!("url(#{})", head) />
+                <rect x="46" y="26" width="26" height="20" rx="6" fill="#15161A" />
+                <circle cx="59" cy="36" r="6" fill="#2C2E35" stroke="#0C0D10" stroke-width="2" />
+                <circle cx="58" cy="34" r="1.7" fill="#B9BEC7" />
+                <rect x="55" y="13" width="8" height="7" rx="3" fill="#2B2D33" />
+                <g transform="rotate(26 52 92)">
+                    <rect x="37" y="84" width="10" height="20" rx="5" fill="#E9A700" />
+                    <rect x="30" y="95" width="18" height="7" rx="3.5" fill="#F7A21E" />
+                </g>
+                <g transform="rotate(-26 70 92)">
+                    <rect x="70" y="84" width="10" height="20" rx="5" fill="#E9A700" />
+                    <rect x="69" y="95" width="18" height="7" rx="3.5" fill="#F7A21E" />
+                </g>
+                <path d="M88 88c6-7 8-14 7-21" stroke="#45E36B" stroke-width="4" stroke-linecap="round" fill="none" />
+                <path d="M91 64l4 4 4-5" stroke="#45E36B" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+            </svg>
+        }.into_any(),
+        Slot::GroundPick => view! {
+            <svg viewBox="0 0 120 120" aria-hidden="true">
+                <defs>
+                    <linearGradient id=body.clone() x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0" stop-color="#FFC21A" />
+                        <stop offset="1" stop-color="#E9A700" />
+                    </linearGradient>
+                    <linearGradient id=head.clone() x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0" stop-color="#FFCB2C" />
+                        <stop offset="1" stop-color="#EDAB00" />
+                    </linearGradient>
+                </defs>
+                <ellipse cx="64" cy="105" rx="27" ry="4.5" fill="#8E9195" opacity=".42" />
+                <path d="M30 60l-7-3M31 67l-8 1" stroke="#FF8A2A" stroke-width="3" stroke-linecap="round" />
+                <g transform="rotate(32 58 76)">
+                    <rect x="42" y="58" width="34" height="27" rx="10" fill=format!("url(#{})", body) />
+                    <rect x="47" y="70" width="25" height="14" rx="7" fill="#2B2D33" />
+                    <rect x="53" y="49" width="14" height="12" rx="4" fill="#23252B" />
+                </g>
+                <g transform="rotate(58 48 48)">
+                    <rect x="28" y="24" width="42" height="40" rx="13" fill=format!("url(#{})", head) />
+                    <rect x="36" y="31" width="26" height="20" rx="6" fill="#15161A" />
+                    <circle cx="49" cy="41" r="6" fill="#2C2E35" stroke="#0C0D10" stroke-width="2" />
+                    <circle cx="48" cy="39" r="1.7" fill="#B9BEC7" />
+                    <rect x="45" y="18" width="8" height="7" rx="3" fill="#2B2D33" />
+                </g>
+                <g transform="rotate(10 76 90)">
+                    <rect x="70" y="80" width="10" height="20" rx="5" fill="#E9A700" />
+                    <rect x="66" y="98" width="18" height="7" rx="3.5" fill="#F7A21E" />
+                </g>
+                <rect x="62" y="86" width="20" height="16" rx="3" fill="#FF9A2E" stroke="#D97A16" stroke-width="2" />
+                <path d="M62 92h20" stroke="#D97A16" stroke-width="2" />
+                <path d="M44 88c-4 4-7 8-8 13" stroke="#45E36B" stroke-width="3.4" stroke-linecap="round" fill="none" />
+            </svg>
+        }.into_any(),
+        Slot::KickLeft => view! {
+            <svg viewBox="0 0 120 120" aria-hidden="true">
+                <defs>
+                    <linearGradient id=body.clone() x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0" stop-color="#FFC21A" />
+                        <stop offset="1" stop-color="#E9A700" />
+                    </linearGradient>
+                    <linearGradient id=head.clone() x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0" stop-color="#FFCB2C" />
+                        <stop offset="1" stop-color="#EDAB00" />
+                    </linearGradient>
+                </defs>
+                <ellipse cx="64" cy="106" rx="25" ry="4.5" fill="#8E9195" opacity=".42" />
+                <path d="M32 60l-7-2M33 67l-8 1" stroke="#FF8A2A" stroke-width="3" stroke-linecap="round" />
+                <rect x="44" y="56" width="34" height="27" rx="10" fill=format!("url(#{})", body) transform="rotate(-7 61 70)" />
+                <rect x="48" y="69" width="26" height="14" rx="7" fill="#2B2D33" />
+                <circle cx="54" cy="76" r="4.2" fill="#17181C" />
+                <circle cx="70" cy="76" r="4.2" fill="#17181C" />
+                <rect x="54" y="47" width="14" height="12" rx="4" fill="#23252B" />
+                <rect x="40" y="13" width="42" height="40" rx="13" fill=format!("url(#{})", head) />
+                <rect x="48" y="20" width="26" height="20" rx="6" fill="#15161A" />
+                <circle cx="61" cy="30" r="6" fill="#2C2E35" stroke="#0C0D10" stroke-width="2" />
+                <circle cx="60" cy="28" r="1.7" fill="#B9BEC7" />
+                <rect x="57" y="7" width="8" height="7" rx="3" fill="#2B2D33" />
+                <rect x="70" y="80" width="10" height="20" rx="5" fill="#E9A700" />
+                <rect x="66" y="98" width="18" height="7" rx="3.5" fill="#F7A21E" />
+                <g transform="rotate(26 48 88)">
+                    <rect x="36" y="80" width="10" height="22" rx="5" fill="#E9A700" />
+                    <circle cx="41" cy="82" r="6" fill="#3E4046" />
+                    <rect x="30" y="98" width="18" height="7" rx="3.5" fill="#F7A21E" />
+                </g>
+                <circle cx="24" cy="82" r="11" fill="#F5F5F5" stroke="#1D1D1F" stroke-width="1.4" />
+                <path d="M17 78l7 2 3 6 5-2M24 82l-1 7" stroke="#1D1D1F" stroke-width="1.4" fill="none" />
+                <path d="M39 98c-6-2-10-5-13-9" stroke="#45E36B" stroke-width="3.6" stroke-linecap="round" fill="none" />
+            </svg>
+        }.into_any(),
+        Slot::KickRight => view! {
+            <svg viewBox="0 0 120 120" aria-hidden="true">
+                <defs>
+                    <linearGradient id=body.clone() x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0" stop-color="#FFC21A" />
+                        <stop offset="1" stop-color="#E9A700" />
+                    </linearGradient>
+                    <linearGradient id=head.clone() x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0" stop-color="#FFCB2C" />
+                        <stop offset="1" stop-color="#EDAB00" />
+                    </linearGradient>
+                </defs>
+                <ellipse cx="56" cy="106" rx="25" ry="4.5" fill="#8E9195" opacity=".42" />
+                <path d="M88 60l7-2M87 67l8 1" stroke="#FF8A2A" stroke-width="3" stroke-linecap="round" />
+                <rect x="42" y="56" width="34" height="27" rx="10" fill=format!("url(#{})", body) transform="rotate(7 59 70)" />
+                <rect x="46" y="69" width="26" height="14" rx="7" fill="#2B2D33" />
+                <circle cx="50" cy="76" r="4.2" fill="#17181C" />
+                <circle cx="66" cy="76" r="4.2" fill="#17181C" />
+                <rect x="52" y="47" width="14" height="12" rx="4" fill="#23252B" />
+                <rect x="38" y="13" width="42" height="40" rx="13" fill=format!("url(#{})", head) />
+                <rect x="46" y="20" width="26" height="20" rx="6" fill="#15161A" />
+                <circle cx="59" cy="30" r="6" fill="#2C2E35" stroke="#0C0D10" stroke-width="2" />
+                <circle cx="58" cy="28" r="1.7" fill="#B9BEC7" />
+                <rect x="55" y="7" width="8" height="7" rx="3" fill="#2B2D33" />
+                <rect x="40" y="80" width="10" height="20" rx="5" fill="#E9A700" />
+                <rect x="36" y="98" width="18" height="7" rx="3.5" fill="#F7A21E" />
+                <g transform="rotate(-26 72 88)">
+                    <rect x="74" y="80" width="10" height="22" rx="5" fill="#E9A700" />
+                    <circle cx="79" cy="82" r="6" fill="#3E4046" />
+                    <rect x="72" y="98" width="18" height="7" rx="3.5" fill="#F7A21E" />
+                </g>
+                <circle cx="96" cy="82" r="11" fill="#F5F5F5" stroke="#1D1D1F" stroke-width="1.4" />
+                <path d="M89 78l7 2 3 6 5-2M96 82l-1 7" stroke="#1D1D1F" stroke-width="1.4" fill="none" />
+                <path d="M81 98c6-2 10-5 13-9" stroke="#45E36B" stroke-width="3.6" stroke-linecap="round" fill="none" />
+            </svg>
+        }.into_any(),
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Velocities {
+    x: Option<f64>,
+    y: Option<f64>,
+    yaw: Option<f64>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct LaunchOptions {
+    rl_root: String,
+    scene: Option<String>,
+    save_csv: Option<String>,
+    colorway: Option<String>,
+    vel: Velocities,
+}
+
+fn build_request(slots: ViewerSlots, options: LaunchOptions) -> ViewerRequest {
+    ViewerRequest {
+        rl_root: options.rl_root,
+        slots,
+        scene: options.scene,
+        save_csv: options.save_csv,
+        record_seconds: None,
+        colorway: options.colorway,
+        lin_vel_x: options.vel.x,
+        lin_vel_y: options.vel.y,
+        ang_vel_z: options.vel.yaw,
+        new_cmd_obs: true,
+        no_bam: true,
+        python: None,
+    }
+}
+
+async fn resolve(ids: Vec<String>) -> std::result::Result<Vec<ResolvedModel>, String> {
+    api::models_resolve(ids)
+        .await
+        .map_err(|failure| failure.coded())
+}
+
+async fn prepare_request(
+    picked: Vec<(usize, String)>,
+    options: LaunchOptions,
+) -> std::result::Result<ViewerRequest, String> {
+    let ids = picked.iter().map(|(_, id)| id.clone()).collect();
+    let resolved = resolve(ids).await?;
+    let mut slots = ViewerSlots::default();
+    for ((index, _), model) in picked.iter().zip(resolved) {
+        slots.set(*index, slot_of(model));
+    }
+    Ok(build_request(slots, options))
+}
+
+async fn prepare_checkpoint(
+    id: String,
+    options: LaunchOptions,
+) -> std::result::Result<ViewerRequest, String> {
+    let Some(model) = resolve(vec![id]).await?.into_iter().next() else {
+        return Err("the model library returned no record".to_owned());
+    };
+    let mut slots = ViewerSlots::default();
+    slots.set(index_for_task(model.task.as_deref()), slot_of(model));
+    Ok(build_request(slots, options))
+}
+
+fn index_for_task(task: Option<&str>) -> usize {
+    task.and_then(|task| {
+        Slot::ALL
+            .into_iter()
+            .find(|slot| slot.matches(task))
+            .map(Slot::index)
+    })
+    .unwrap_or(0)
+}
+
+fn slot_of(model: ResolvedModel) -> ViewerSlot {
+    ViewerSlot {
+        path: model.path,
+        task: if model.kind == ModelKind::Checkpoint {
+            model.task
+        } else {
+            None
+        },
+    }
+}
+
 #[component]
-pub fn SimViewer(
-    locale: ReadSignal<Locale>,
-    rl_root: ReadSignal<String>,
-    set_rl_root: WriteSignal<String>,
-    set_panel: WriteSignal<Panel>,
-) -> impl IntoView {
+pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> impl IntoView {
     let copy = Memo::new(move |_| catalog(locale.get()).simulate);
-    let (tab, set_tab) = signal(Tab::Onnx);
+    let (mode, set_mode) = signal(Mode::Onnx);
     let (models, set_models) = signal(Vec::<ModelRecord>::new());
-    let (onnx_slots, set_onnx_slots) = signal(vec![String::new(); 6]);
-    let (checkpoint_slots, set_checkpoint_slots) = signal(vec![String::new(); 6]);
-    let (checkpoint_tasks, set_checkpoint_tasks) = signal(vec![String::new(); 6]);
+    let (onnx, set_onnx) = signal(vec![Option::<String>::None; 6]);
+    let (checkpoint, set_checkpoint) = signal(Option::<String>::None);
+    let (menu, set_menu) = signal(Option::<usize>::None);
+    let (checkpoint_menu, set_checkpoint_menu) = signal(false);
+    let (advanced, set_advanced) = signal(false);
+    let (scene_open, set_scene_open) = signal(false);
+    let (speed_open, set_speed_open) = signal(false);
+    let (record_open, set_record_open) = signal(false);
+    let (rl_root, set_rl_root) = signal(String::new());
     let (scene, set_scene) = signal(String::new());
-    let (save_csv, set_save_csv) = signal(String::new());
-    let (colorway, set_colorway) = signal(String::new());
-    let (record_seconds, set_record_seconds) = signal(String::new());
-    let (vel_x, set_vel_x) = signal(String::new());
-    let (vel_y, set_vel_y) = signal(String::new());
-    let (vel_yaw, set_vel_yaw) = signal(String::new());
-    let (new_cmd_obs, set_new_cmd_obs) = signal(true);
-    let (no_bam, set_no_bam) = signal(true);
+    let (colorway, set_colorway) = signal("yellow".to_owned());
+    let (vel_x, set_vel_x) = signal("0".to_owned());
+    let (vel_y, set_vel_y) = signal("0".to_owned());
+    let (vel_yaw, set_vel_yaw) = signal("0".to_owned());
+    let (save_csv, set_save_csv) = signal(false);
+    let (force, set_force) = signal("8".to_owned());
+    let (height, set_height) = signal("15".to_owned());
+    let (direction, set_direction) = signal("180".to_owned());
+    let (duration, set_duration) = signal("100".to_owned());
     let (facts, set_facts) = signal(Option::<ViewerFacts>::None);
     let (status, set_status) = signal(Option::<ViewerStatus>::None);
     let (frame, set_frame) = signal(Option::<FramePayload>::None);
-    let (active, set_active) = signal([false; 6]);
     let (busy, set_busy) = signal(false);
     let (error, set_error) = signal(Option::<String>::None);
+    let (toast, set_toast) = signal(Option::<String>::None);
     let (paused, set_paused) = signal(false);
     let (speed, set_speed) = signal(1.0_f64);
-    let (drag, set_drag) = signal(Option::<(i32, i32, i32)>::None);
+    let (ending, set_ending) = signal(false);
+    let (done, set_done) = signal(false);
+    let (frozen, set_frozen) = signal(Vec::<String>::new());
+    let (last_record, set_last_record) = signal(Option::<Record>::None);
+    let (fps, set_fps) = signal(0.0_f64);
+    let (follow, set_follow) = signal(true);
     let canvas = NodeRef::<leptos::html::Canvas>::new();
+    let run_root = NodeRef::<leptos::html::Div>::new();
+    let log_node = NodeRef::<leptos::html::Div>::new();
     let decoding = Rc::new(Cell::new(false));
+    let frame_count = Rc::new(Cell::new(0_u32));
 
-    let selected = Memo::new(move |_| match tab.get() {
-        Tab::Onnx => onnx_slots.get(),
-        Tab::Checkpoint => checkpoint_slots.get(),
-    });
-    let bound = Memo::new(move |_| selected.get().iter().filter(|id| !id.is_empty()).count());
-    let visible = Memo::new(move |_| {
-        let kind = tab.get().kind();
-        models
-            .get()
-            .into_iter()
-            .filter(|model| model.kind == kind)
-            .collect::<Vec<_>>()
-    });
+    let official_count =
+        Memo::new(move |_| onnx.get().iter().filter(|slot| slot.is_none()).count());
+    let local_count = Memo::new(move |_| onnx.get().iter().filter(|slot| slot.is_some()).count());
 
     spawn_local(async move {
         if let Ok(list) = api::models_list(None).await {
-            set_onnx_slots.set(defaults(&list, ModelKind::Onnx));
-            set_checkpoint_slots.set(defaults(&list, ModelKind::Checkpoint));
             set_models.set(list);
         }
     });
-
-    let choose = move |index: usize, value: String| {
-        if tab.get_untracked() == Tab::Onnx {
-            set_onnx_slots.update(|slots| slots[index] = value);
-        } else {
-            set_checkpoint_slots.update(|slots| slots[index] = value);
-        }
-    };
-    let restore = move |_| {
-        if tab.get_untracked() == Tab::Onnx {
-            set_onnx_slots.set(defaults(&models.get_untracked(), ModelKind::Onnx));
-        } else {
-            set_checkpoint_slots.set(defaults(&models.get_untracked(), ModelKind::Checkpoint));
-        }
-    };
-
-    let start = move |_| {
-        if busy.get() {
-            return;
-        }
-        set_error.set(None);
-        let picked: Vec<(usize, String)> = selected
-            .get()
-            .into_iter()
-            .enumerate()
-            .filter(|(_, id)| !id.is_empty())
-            .collect();
-        if picked.is_empty() {
-            set_error.set(Some(copy.get().bind_first.to_owned()));
-            return;
-        }
-        set_busy.set(true);
-        set_paused.set(false);
-        set_frame.set(None);
-        set_active.set([
-            picked.iter().any(|(index, _)| *index == 0),
-            picked.iter().any(|(index, _)| *index == 1),
-            picked.iter().any(|(index, _)| *index == 2),
-            picked.iter().any(|(index, _)| *index == 3),
-            picked.iter().any(|(index, _)| *index == 4),
-            picked.iter().any(|(index, _)| *index == 5),
-        ]);
-        let rl_root = rl_root.get();
-        let scene = blank(scene.get());
-        let save_csv = blank(save_csv.get());
-        let record_seconds = count(record_seconds.get());
-        let colorway = blank(colorway.get());
-        let lin_vel_x = number(vel_x.get());
-        let lin_vel_y = number(vel_y.get());
-        let ang_vel_z = number(vel_yaw.get());
-        let new_cmd_obs = new_cmd_obs.get();
-        let no_bam = no_bam.get();
-        let tasks = checkpoint_tasks.get();
-        spawn_local(async move {
-            let ids: Vec<String> = picked.iter().map(|(_, id)| id.clone()).collect();
-            let resolved = match api::models_resolve(ids).await {
-                Ok(models) => models,
-                Err(failure) => {
-                    set_error.set(Some(failure.coded()));
-                    set_busy.set(false);
-                    return;
-                }
-            };
-            let mut slots = ViewerSlots::default();
-            for ((index, _), model) in picked.iter().zip(resolved) {
-                let override_task = blank(tasks.get(*index).cloned().unwrap_or_default());
-                slots.set(*index, slot_of(model, override_task));
-            }
-            let request = ViewerRequest {
-                rl_root,
-                slots,
-                scene,
-                save_csv,
-                record_seconds,
-                colorway,
-                lin_vel_x,
-                lin_vel_y,
-                ang_vel_z,
-                new_cmd_obs,
-                no_bam,
-                python: None,
-            };
-            match api::viewer_start(request).await {
-                Ok(started) => {
-                    set_facts.set(Some(started));
-                    match api::viewer_status().await {
-                        Ok(state) => set_status.set(Some(state)),
-                        Err(failure) => set_error.set(Some(failure.coded())),
-                    }
-                }
-                Err(failure) => set_error.set(Some(failure.coded())),
-            }
-            set_busy.set(false);
-        });
-    };
-
-    let stop = move |_| {
-        if busy.get() {
-            return;
-        }
-        set_busy.set(true);
-        spawn_local(async move {
-            match api::viewer_stop().await {
-                Ok(()) => {
-                    set_facts.set(None);
-                    set_status.set(None);
-                    set_frame.set(None);
-                    set_paused.set(false);
-                }
-                Err(failure) => set_error.set(Some(failure.coded())),
-            }
-            set_busy.set(false);
-        });
-    };
 
     {
         let poll = set_interval(
@@ -348,7 +512,24 @@ pub fn SimViewer(
                 spawn_local(async move {
                     if facts.get_untracked().is_some() {
                         match api::viewer_status().await {
-                            Ok(state) => set_status.set(Some(state)),
+                            Ok(state) => {
+                                let running = state.running;
+                                let logs = state.logs.clone();
+                                let failure = state.error.clone();
+                                set_status.set(Some(state));
+                                if !running
+                                    && !ending.get_untracked()
+                                    && facts.get_untracked().is_some()
+                                {
+                                    set_frozen.set(logs);
+                                    set_facts.set(None);
+                                    set_frame.set(None);
+                                    if let Some(message) = failure {
+                                        set_error.set(Some(message));
+                                    }
+                                    set_done.set(true);
+                                }
+                            }
                             Err(failure) => set_error.set(Some(failure.coded())),
                         }
                     }
@@ -364,8 +545,29 @@ pub fn SimViewer(
     }
 
     {
+        let counter = Rc::clone(&frame_count);
+        let poll = set_interval(
+            move || {
+                let count = counter.replace(0);
+                set_fps.set(count as f64);
+            },
+            std::time::Duration::from_secs(1),
+        );
+        on_cleanup(move || {
+            if let Ok(handle) = &poll {
+                handle.clear();
+            }
+        });
+    }
+
+    {
+        let frame_count = Rc::clone(&frame_count);
         spawn_local(async move {
-            let _ = api::listen_frames(move |payload| set_frame.set(Some(payload))).await;
+            let _ = api::listen_frames(move |payload| {
+                frame_count.set(frame_count.get() + 1);
+                set_frame.set(Some(payload));
+            })
+            .await;
         });
     }
 
@@ -400,6 +602,23 @@ pub fn SimViewer(
         });
     }
 
+    Effect::new(move |_| {
+        if facts.get().is_some()
+            && let Some(root) = run_root.get()
+        {
+            let _ = root.focus();
+        }
+    });
+
+    Effect::new(move |_| {
+        let _ = status.get();
+        if follow.get()
+            && let Some(node) = log_node.get()
+        {
+            node.set_scroll_top(node.scroll_height());
+        }
+    });
+
     let send = move |command: &'static str, args: Vec<Value>| {
         if facts.get_untracked().is_none() {
             return;
@@ -415,61 +634,234 @@ pub fn SimViewer(
         });
     };
 
-    let toggle_pause = move |_| {
+    let drive = move |forward: f64, turn: f64, lateral: f64| {
+        send("drive", vec![json(forward), json(turn), json(lateral)]);
+    };
+    let toggle_pause = move || {
         set_paused.update(|paused| *paused = !*paused);
         send("key", vec![Value::String("t".to_owned())]);
     };
-    let reset_scene = move |_| send("reset", vec![]);
-    let reset_pose = move |_| send("poseReset", vec![]);
-    let push = move |_| send("push", vec![json(8.0), json(30.0), json(90.0), json(300.0)]);
-    let reset_camera = move |_| {
-        spawn_local(async move {
-            let _ = api::viewer_camera(CameraInput {
-                reset: true,
-                ..CameraInput::default()
-            })
-            .await;
-        });
+    let reset_scene = move || send("reset", vec![]);
+    let apply_push = move || {
+        let force = number(&force.get_untracked()).unwrap_or(8.0);
+        let height = number(&height.get_untracked()).unwrap_or(15.0);
+        let direction = number(&direction.get_untracked()).unwrap_or(180.0);
+        let duration = number(&duration.get_untracked()).unwrap_or(100.0);
+        send(
+            "push",
+            vec![json(force), json(height), json(direction), json(duration)],
+        );
     };
-    let copy_command = move |_| {
-        let Some(command) = facts.get().map(|facts| facts.command) else {
+
+    let restore = move |_| set_onnx.set(vec![None; 6]);
+    let choose = move |index: usize, value: Option<String>| {
+        set_onnx.update(|slots| slots[index] = value);
+        set_menu.set(None);
+    };
+
+    let start = move |_| {
+        if busy.get() {
             return;
+        }
+        let text = catalog(locale.get_untracked()).simulate;
+        set_error.set(None);
+        set_toast.set(None);
+        let checkpoint_id = if mode.get_untracked() == Mode::Checkpoint {
+            match checkpoint.get_untracked() {
+                Some(id) => Some(id),
+                None => {
+                    set_error.set(Some(text.select_checkpoint.to_owned()));
+                    return;
+                }
+            }
+        } else {
+            None
         };
+        let picked: Vec<(usize, String)> = onnx
+            .get_untracked()
+            .into_iter()
+            .enumerate()
+            .filter_map(|(index, id)| id.map(|id| (index, id)))
+            .collect();
+        if checkpoint_id.is_none() && picked.len() != 6 {
+            set_error.set(Some(text.start_needs_local.to_owned()));
+            return;
+        }
+        let root = rl_root.get_untracked();
+        if root.trim().is_empty() {
+            set_error.set(Some(text.project_required.to_owned()));
+            return;
+        }
+        let options = LaunchOptions {
+            rl_root: root.clone(),
+            scene: blank(scene.get_untracked()),
+            save_csv: save_csv.get_untracked().then(|| "auto".to_owned()),
+            colorway: blank(colorway.get_untracked()),
+            vel: Velocities {
+                x: number(&vel_x.get_untracked()),
+                y: number(&vel_y.get_untracked()),
+                yaw: number(&vel_yaw.get_untracked()),
+            },
+        };
+        set_busy.set(true);
+        set_ending.set(false);
+        set_done.set(false);
+        set_frozen.set(Vec::new());
+        set_frame.set(None);
+        set_paused.set(false);
+        set_error.set(None);
         spawn_local(async move {
-            let Some(window) = web_sys::window() else {
-                return;
+            let prepared = match checkpoint_id {
+                Some(id) => prepare_checkpoint(id, options).await,
+                None => prepare_request(picked, options).await,
             };
-            let clipboard = window.navigator().clipboard();
-            let _ = JsFuture::from(clipboard.write_text(&command)).await;
+            match prepared {
+                Ok(request) => match api::viewer_start(request).await {
+                    Ok(started) => {
+                        set_last_record.set(Some(Record {
+                            project: root,
+                            pid: started.pid,
+                            time: js_sys::Date::new_0().to_iso_string().into(),
+                            exit: 0,
+                        }));
+                        set_facts.set(Some(started));
+                        match api::viewer_status().await {
+                            Ok(state) => set_status.set(Some(state)),
+                            Err(failure) => set_error.set(Some(failure.coded())),
+                        }
+                    }
+                    Err(failure) => set_error.set(Some(failure.coded())),
+                },
+                Err(message) => set_error.set(Some(message)),
+            }
+            set_busy.set(false);
         });
     };
 
-    let drag_move = move |event: web_sys::PointerEvent| {
-        let Some((button, x, y)) = drag.get() else {
-            return;
-        };
-        let dx = event.client_x() - x;
-        let dy = event.client_y() - y;
-        if dx == 0 && dy == 0 {
+    let end = move |_| {
+        if ending.get() || busy.get() {
             return;
         }
-        set_drag.set(Some((button, event.client_x(), event.client_y())));
-        let camera = if button == 2 {
-            CameraInput {
-                pan_x: dx as f64 / 240.0,
-                pan_y: dy as f64 / 240.0,
-                ..CameraInput::default()
-            }
+        set_ending.set(true);
+        let mut logs = status
+            .get_untracked()
+            .map(|state| state.logs)
+            .unwrap_or_default();
+        if !logs.iter().any(|line| line.contains("Quit requested")) {
+            logs.push("Quit requested".to_owned());
+        }
+        if !logs.iter().any(|line| line.contains("Inference stopped")) {
+            logs.push("Inference stopped.".to_owned());
+        }
+        set_frozen.set(logs);
+        spawn_local(async move {
+            let _ = api::viewer_stop().await;
+            set_facts.set(None);
+            set_status.set(None);
+            set_frame.set(None);
+            set_paused.set(false);
+            set_ending.set(false);
+            set_done.set(true);
+        });
+    };
+
+    let back = move |_| {
+        set_done.set(false);
+        set_frozen.set(Vec::new());
+        set_status.set(None);
+        set_error.set(None);
+        set_toast.set(None);
+    };
+
+    let copy_command = move |_| {
+        let text = catalog(locale.get_untracked()).simulate;
+        let checkpoint_id = if mode.get_untracked() == Mode::Checkpoint {
+            let Some(id) = checkpoint.get_untracked() else {
+                set_toast.set(Some(text.select_checkpoint.to_owned()));
+                return;
+            };
+            Some(id)
         } else {
-            CameraInput {
-                orbit_x: dx as f64 / 320.0,
-                orbit_y: dy as f64 / 320.0,
-                ..CameraInput::default()
-            }
+            None
+        };
+        let picked: Vec<(usize, String)> = onnx
+            .get_untracked()
+            .into_iter()
+            .enumerate()
+            .filter_map(|(index, id)| id.map(|id| (index, id)))
+            .collect();
+        if checkpoint_id.is_none() && picked.len() != 6 {
+            set_toast.set(Some(text.start_needs_local.to_owned()));
+            return;
+        }
+        let root = rl_root.get_untracked();
+        if root.trim().is_empty() {
+            set_toast.set(Some(text.project_required.to_owned()));
+            return;
+        }
+        let options = LaunchOptions {
+            rl_root: root,
+            scene: blank(scene.get_untracked()),
+            save_csv: save_csv.get_untracked().then(|| "auto".to_owned()),
+            colorway: blank(colorway.get_untracked()),
+            vel: Velocities {
+                x: number(&vel_x.get_untracked()),
+                y: number(&vel_y.get_untracked()),
+                yaw: number(&vel_yaw.get_untracked()),
+            },
         };
         spawn_local(async move {
-            let _ = api::viewer_camera(camera).await;
+            let prepared = match checkpoint_id {
+                Some(id) => prepare_checkpoint(id, options).await,
+                None => prepare_request(picked, options).await,
+            };
+            match prepared {
+                Ok(request) => match api::viewer_preview(request).await {
+                    Ok(command) => {
+                        if let Some(window) = web_sys::window() {
+                            let clipboard = window.navigator().clipboard();
+                            let _ = JsFuture::from(clipboard.write_text(&command)).await;
+                            set_toast.set(Some(text.copy_command_toast.to_owned()));
+                            let handle = leptos::leptos_dom::helpers::set_timeout(
+                                move || set_toast.set(None),
+                                std::time::Duration::from_secs(5),
+                            );
+                            let _ = handle;
+                        }
+                    }
+                    Err(failure) => set_toast.set(Some(failure.coded())),
+                },
+                Err(message) => set_toast.set(Some(message)),
+            }
         });
+    };
+
+    let (drag, set_drag) = signal(Option::<(i32, i32, i32)>::None);
+    let drag_move = move |event: web_sys::PointerEvent| {
+        if let Some((button, x, y)) = drag.get() {
+            let dx = event.client_x() - x;
+            let dy = event.client_y() - y;
+            if dx == 0 && dy == 0 {
+                return;
+            }
+            set_drag.set(Some((button, event.client_x(), event.client_y())));
+            let camera = if button == 2 {
+                CameraInput {
+                    pan_x: dx as f64 / 240.0,
+                    pan_y: dy as f64 / 240.0,
+                    ..CameraInput::default()
+                }
+            } else {
+                CameraInput {
+                    orbit_x: dx as f64 / 320.0,
+                    orbit_y: dy as f64 / 320.0,
+                    ..CameraInput::default()
+                }
+            };
+            spawn_local(async move {
+                let _ = api::viewer_camera(camera).await;
+            });
+        }
     };
     let wheel = move |event: web_sys::WheelEvent| {
         event.prevent_default();
@@ -482,217 +874,349 @@ pub fn SimViewer(
             .await;
         });
     };
+    let reset_camera = move |_| {
+        spawn_local(async move {
+            let _ = api::viewer_camera(CameraInput {
+                reset: true,
+                ..CameraInput::default()
+            })
+            .await;
+        });
+    };
+
+    let key_down = move |event: web_sys::KeyboardEvent| {
+        if event.repeat() {
+            return;
+        }
+        match event.key().as_str() {
+            "w" | "W" => drive(1.0, 0.0, 0.0),
+            "s" | "S" => drive(-1.0, 0.0, 0.0),
+            "a" | "A" => {
+                if event.shift_key() {
+                    drive(0.0, 0.0, 1.0);
+                } else {
+                    drive(0.0, 1.0, 0.0);
+                }
+            }
+            "d" | "D" => {
+                if event.shift_key() {
+                    drive(0.0, 0.0, -1.0);
+                } else {
+                    drive(0.0, -1.0, 0.0);
+                }
+            }
+            "x" | "X" => drive(0.0, 0.0, 0.0),
+            "g" | "G" => send("key", vec![Value::String("g".to_owned())]),
+            "r" | "R" => send("key", vec![Value::String("y".to_owned())]),
+            "q" | "Q" => send("key", vec![Value::String("k".to_owned())]),
+            "e" | "E" => send("key", vec![Value::String("l".to_owned())]),
+            " " => reset_scene(),
+            "t" | "T" => toggle_pause(),
+            "p" | "P" => apply_push(),
+            _ => return,
+        }
+        event.prevent_default();
+    };
+    let key_up = move |event: web_sys::KeyboardEvent| {
+        match event.key().as_str() {
+            "w" | "W" | "s" | "S" | "a" | "A" | "d" | "D" | "x" | "X" => {
+                drive(0.0, 0.0, 0.0);
+            }
+            _ => return,
+        }
+        event.prevent_default();
+    };
+
+    let logs = Memo::new(move |_| {
+        if done.get() {
+            frozen.get()
+        } else {
+            status.get().map(|state| state.logs).unwrap_or_default()
+        }
+    });
+
+    let walking_name = Memo::new(move |_| {
+        onnx.get()
+            .first()
+            .and_then(|id| id.as_ref())
+            .and_then(|id| {
+                models
+                    .get()
+                    .into_iter()
+                    .find(|model| &model.id == id)
+                    .map(|model| model.name)
+            })
+            .unwrap_or_else(|| "velocity.onnx".to_owned())
+    });
 
     view! {
         <div class="sim-console">
-            <header class="sim-head">
-                <div>
-                    <p class="kicker">{move || Panel::Simulate.number()}</p>
-                    <h1>{move || copy.get().sim_title}</h1>
-                </div>
-                <button
-                    type="button"
-                    class="ghost"
-                    on:click=move |_| set_panel.set(Panel::Models)
-                >
-                    {move || copy.get().manage_models}
-                </button>
-            </header>
-
-            {move || if facts.get().is_some() {
+            {move || if done.get() {
                 let text = copy.get();
                 view! {
-                    <div class="sim-live">
-                        <div class="card viewer-card">
-                            <div class="card-head">
-                                <h2>{text.viewer}</h2>
-                                <p class="note">{text.viewer_hint}</p>
-                                {move || match status.get() {
-                                    Some(state) if state.running => {
-                                        let time = format!("{:.1}s", state.time);
-                                        view! { <span class="chip static online">{time}</span> }.into_any()
-                                    }
-                                    Some(_) => view! { <span class="chip static">{text.down}</span> }.into_any(),
-                                    None => ().into_any(),
-                                }}
+                    <div class="summary-view">
+                        <h1 class="sim-title">{text.run_sim}</h1>
+                        <p class="summary-model">{walking_name.get()}</p>
+                        <p class="summary-state">{text.ended}</p>
+                        <div class="sim-log summary-log">
+                            <div class="log-head">
+                                <h2>{text.sim_log}</h2>
+                            </div>
+                            <div class="log-body">
+                                {move || logs.get().join("\n")}
+                            </div>
+                        </div>
+                        <footer class="sim-footer">
+                            <span></span>
+                            <button type="button" class="primary" on:click=back>
+                                {glyph("M13 5l7 7-7 7M20 12H4")}
+                                {text.back_to_prep}
+                            </button>
+                        </footer>
+                    </div>
+                }.into_any()
+            } else if facts.get().is_some() {
+                let text = copy.get();
+                view! {
+                    <div
+                        class="run-view"
+                        tabindex="0"
+                        node_ref=run_root
+                        on:keydown=key_down
+                        on:keyup=key_up
+                    >
+                        <div class="viewport-card">
+                            <canvas
+                                node_ref=canvas
+                                width="960"
+                                height="540"
+                                on:pointerdown=move |event: web_sys::PointerEvent| {
+                                    event.prevent_default();
+                                    set_drag.set(Some((event.button() as i32, event.client_x(), event.client_y())));
+                                }
+                                on:pointermove=drag_move
+                                on:pointerup=move |_| set_drag.set(None)
+                                on:pointerleave=move |_| set_drag.set(None)
+                                on:contextmenu=move |event: web_sys::MouseEvent| event.prevent_default()
+                                on:wheel=wheel
+                                on:dblclick=reset_camera
+                            ></canvas>
+                            {move || frame.get().is_none().then(|| view! {
+                                <p class="connecting">{text.connecting_view}</p>
+                            })}
+                            <span class="fps">{format!("{:.1} FPS", fps.get())}</span>
+                        </div>
+
+                        <div class="controls-bar">
+                            <div class="ctl-group">
+                                <span class="ctl-label">{text.run_move}</span>
+                                <div class="ctl-row">
+                                    <button
+                                        type="button"
+                                        class="ctl-key"
+                                        on:pointerdown=move |_| drive(1.0, 0.0, 0.0)
+                                        on:pointerup=move |_| drive(0.0, 0.0, 0.0)
+                                        on:pointerleave=move |_| drive(0.0, 0.0, 0.0)
+                                    >
+                                        {glyph("M12 19V5M6 11l6-6 6 6")}
+                                        <span class="ctl-name">{text.forward}</span>
+                                        <kbd class="keycap">"W"</kbd>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="ctl-key"
+                                        on:pointerdown=move |_| drive(0.0, 0.0, 1.0)
+                                        on:pointerup=move |_| drive(0.0, 0.0, 0.0)
+                                        on:pointerleave=move |_| drive(0.0, 0.0, 0.0)
+                                    >
+                                        {glyph("M19 12H5M11 6l-6 6 6 6")}
+                                        <span class="ctl-name">{text.left}</span>
+                                        <kbd class="keycap">"Shift+A"</kbd>
+                                    </button>
+                                    <button type="button" class="ctl-key" on:click=move |_| drive(0.0, 0.0, 0.0)>
+                                        {glyph("M6 6h12v12H6z")}
+                                        <span class="ctl-name">{text.run_stop}</span>
+                                        <kbd class="keycap">"X"</kbd>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="ctl-key"
+                                        on:pointerdown=move |_| drive(0.0, 0.0, -1.0)
+                                        on:pointerup=move |_| drive(0.0, 0.0, 0.0)
+                                        on:pointerleave=move |_| drive(0.0, 0.0, 0.0)
+                                    >
+                                        {glyph("M5 12h14M13 6l6 6-6 6")}
+                                        <span class="ctl-name">{text.right}</span>
+                                        <kbd class="keycap">"Shift+D"</kbd>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="ctl-key"
+                                        on:pointerdown=move |_| drive(-1.0, 0.0, 0.0)
+                                        on:pointerup=move |_| drive(0.0, 0.0, 0.0)
+                                        on:pointerleave=move |_| drive(0.0, 0.0, 0.0)
+                                    >
+                                        {glyph("M12 5v14M6 13l6 6 6-6")}
+                                        <span class="ctl-name">{text.back}</span>
+                                        <kbd class="keycap">"S"</kbd>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="ctl-key"
+                                        on:pointerdown=move |_| drive(0.0, 1.0, 0.0)
+                                        on:pointerup=move |_| drive(0.0, 0.0, 0.0)
+                                        on:pointerleave=move |_| drive(0.0, 0.0, 0.0)
+                                    >
+                                        {glyph("M4 12a8 8 0 1 0 3-6.2M4 4v5h5")}
+                                        <span class="ctl-name">{text.turn_left}</span>
+                                        <kbd class="keycap">"A"</kbd>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="ctl-key"
+                                        on:pointerdown=move |_| drive(0.0, -1.0, 0.0)
+                                        on:pointerup=move |_| drive(0.0, 0.0, 0.0)
+                                        on:pointerleave=move |_| drive(0.0, 0.0, 0.0)
+                                    >
+                                        {glyph("M20 12a8 8 0 1 1-3-6.2M20 4v5h-5")}
+                                        <span class="ctl-name">{text.turn_right}</span>
+                                        <kbd class="keycap">"D"</kbd>
+                                    </button>
+                                </div>
                             </div>
 
-                            <div class="viewer-grid">
-                                <div class="viewport">
-                                    <canvas
-                                        node_ref=canvas
-                                        width="960"
-                                        height="540"
-                                        on:pointerdown=move |event: web_sys::PointerEvent| {
-                                            event.prevent_default();
-                                            set_drag.set(Some((event.button() as i32, event.client_x(), event.client_y())));
-                                        }
-                                        on:pointermove=drag_move
-                                        on:pointerup=move |_| set_drag.set(None)
-                                        on:pointerleave=move |_| set_drag.set(None)
-                                        on:contextmenu=move |event: web_sys::MouseEvent| event.prevent_default()
-                                        on:wheel=wheel
-                                        on:dblclick=reset_camera
-                                    ></canvas>
-                                    {move || frame.get().is_none().then(|| view! {
-                                        <p class="viewport-empty">{move || copy.get().no_frame}</p>
-                                    })}
+                            <div class="ctl-group">
+                                <span class="ctl-label">{text.run_actions}</span>
+                                <div class="ctl-row">
+                                    <button type="button" class="ctl-key" on:click=move |_| send("key", vec![Value::String("g".to_owned())])>
+                                        {glyph("M12 4v12M7 13l5 5 5-5M5 20h14")}
+                                        <span class="ctl-name">{text.run_peck}</span>
+                                        <kbd class="keycap">"G"</kbd>
+                                    </button>
+                                    <button type="button" class="ctl-key" on:click=move |_| send("key", vec![Value::String("y".to_owned())])>
+                                        {glyph("M7 5v7a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2V5M7 9h10M9 14v3a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2v-3")}
+                                        <span class="ctl-name">{text.run_sit_stand}</span>
+                                        <kbd class="keycap">"R"</kbd>
+                                    </button>
+                                    <button type="button" class="ctl-key" on:click=move |_| send("key", vec![Value::String("k".to_owned())])>
+                                        {glyph("M5 4v8a3 3 0 0 0 3 3h5l4 5M8 15h6")}
+                                        <span class="ctl-name">{text.run_kick_left}</span>
+                                        <kbd class="keycap">"Q"</kbd>
+                                    </button>
+                                    <button type="button" class="ctl-key" on:click=move |_| send("key", vec![Value::String("l".to_owned())])>
+                                        {glyph("M19 4v8a3 3 0 0 1-3 3h-5l-4 5M16 15H10")}
+                                        <span class="ctl-name">{text.run_kick_right}</span>
+                                        <kbd class="keycap">"E"</kbd>
+                                    </button>
+                                    <button type="button" class="ctl-key" on:click=move |_| reset_scene()>
+                                        {glyph("M4 12a8 8 0 1 0 2.3-5.7M4 4v5h5")}
+                                        <span class="ctl-name">{text.run_reset}</span>
+                                        <kbd class="keycap">"Space"</kbd>
+                                    </button>
                                 </div>
+                            </div>
 
-                                <div class="viewer-controls">
-                                    <div class="control-row">
-                                        <button type="button" class="ghost" on:click=toggle_pause>
-                                            {move || if paused.get() { text.resume } else { text.pause }}
-                                        </button>
-                                        <button type="button" class="ghost" on:click=reset_scene>
-                                            {text.reset_scene}
-                                        </button>
-                                        <button type="button" class="ghost" on:click=reset_pose>
-                                            {text.reset_pose}
-                                        </button>
-                                    </div>
+                            <div class="ctl-group ctl-disturb">
+                                <span class="ctl-label">{text.run_disturb}</span>
+                                <div class="ctl-row ctl-inputs">
+                                    <button type="button" class="ctl-key" on:click=move |_| apply_push()>
+                                        {glyph("M4 12h9M13 12l-3-3M13 12l-3 3M18 4v16")}
+                                        <span class="ctl-name">{text.apply_push}</span>
+                                        <kbd class="keycap">"P"</kbd>
+                                    </button>
+                                    <label class="ctl-field">
+                                        <span>{text.force}</span>
+                                        <input
+                                            type="number"
+                                            prop:value=move || force.get()
+                                            on:input=move |event| set_force.set(event_target_value(&event))
+                                        />
+                                    </label>
+                                    <label class="ctl-field">
+                                        <span>{text.height}</span>
+                                        <input
+                                            type="number"
+                                            prop:value=move || height.get()
+                                            on:input=move |event| set_height.set(event_target_value(&event))
+                                        />
+                                    </label>
+                                    <label class="ctl-field">
+                                        <span>{text.direction}</span>
+                                        <input
+                                            type="number"
+                                            prop:value=move || direction.get()
+                                            on:input=move |event| set_direction.set(event_target_value(&event))
+                                        />
+                                    </label>
+                                    <label class="ctl-field">
+                                        <span>{text.duration}</span>
+                                        <input
+                                            type="number"
+                                            prop:value=move || duration.get()
+                                            on:input=move |event| set_duration.set(event_target_value(&event))
+                                        />
+                                    </label>
+                                </div>
+                            </div>
 
-                                    <div class="control-group">
-                                        <h3>{text.speed}</h3>
-                                        <div class="chips">
-                                            {[0.25_f64, 0.5, 1.0, 2.0].into_iter().map(|value| {
-                                                view! {
-                                                    <button
-                                                        type="button"
-                                                        class="chip"
-                                                        class:active=move || (speed.get() - value).abs() < 0.01
-                                                        on:click=move |_| {
-                                                            set_speed.set(value);
-                                                            send("speed", vec![json(value)]);
-                                                        }
-                                                    >
-                                                        {format!("{value}×")}
-                                                    </button>
-                                                }
-                                            }).collect_view()}
+                            <div class="ctl-group ctl-sim">
+                                <span class="ctl-label">{text.run_sim}</span>
+                                <div class="ctl-row">
+                                    <div class="ctl-speed">
+                                        <div class="ctl-speed-head">
+                                            <span>{text.speed_multiplier}</span>
+                                            <strong>{format!("{speed:.2}×", speed = speed.get())}</strong>
                                         </div>
+                                        <input
+                                            type="range"
+                                            min="0.25"
+                                            max="2"
+                                            step="0.25"
+                                            prop:value=move || speed.get().to_string()
+                                            on:input=move |event| {
+                                                let value = event_target_value(&event).parse::<f64>().unwrap_or(1.0);
+                                                set_speed.set(value);
+                                                send("speed", vec![json(value)]);
+                                            }
+                                        />
                                     </div>
-
-                                    <div class="control-group">
-                                        <h3>{text.drive}</h3>
-                                        <div class="pad">
-                                            <button type="button" class="chip" on:click=move |_| send("drive", vec![json(1.0), json(0.0), json(0.0)])>
-                                                {text.forward}
-                                            </button>
-                                            <button type="button" class="chip" on:click=move |_| send("drive", vec![json(-1.0), json(0.0), json(0.0)])>
-                                                {text.back}
-                                            </button>
-                                            <button type="button" class="chip" on:click=move |_| send("drive", vec![json(0.0), json(0.0), json(1.0)])>
-                                                {text.left}
-                                            </button>
-                                            <button type="button" class="chip" on:click=move |_| send("drive", vec![json(0.0), json(0.0), json(-1.0)])>
-                                                {text.right}
-                                            </button>
-                                            <button type="button" class="chip" on:click=move |_| send("drive", vec![json(0.0), json(0.5), json(0.0)])>
-                                                {text.turn_left}
-                                            </button>
-                                            <button type="button" class="chip" on:click=move |_| send("drive", vec![json(0.0), json(-0.5), json(0.0)])>
-                                                {text.turn_right}
-                                            </button>
-                                            <button type="button" class="chip static" on:click=move |_| send("drive", vec![json(0.0), json(0.0), json(0.0)])>
-                                                {text.halt}
-                                            </button>
-                                            <button type="button" class="chip" on:click=push>
-                                                {text.push}
-                                            </button>
-                                        </div>
-                                    </div>
-
-                                    <div class="control-group">
-                                        <h3>{text.behaviors}</h3>
-                                        <div class="chips">
-                                            {[
-                                                (3, "g", text.ground_pick_action),
-                                                (2, "y", text.sit_action),
-                                                (4, "k", text.kick_left_action),
-                                                (5, "l", text.kick_right_action),
-                                            ].into_iter().map(|(index, key, label)| {
-                                                view! {
-                                                    <button
-                                                        type="button"
-                                                        class="chip"
-                                                        disabled=move || !active.get()[index]
-                                                        on:click=move |_| send("key", vec![Value::String(key.to_owned())])
-                                                    >
-                                                        {label}
-                                                    </button>
-                                                }
-                                            }).collect_view()}
-                                        </div>
-                                    </div>
-
-                                    <div class="control-group">
-                                        <h3>{text.pose}</h3>
-                                        <div class="pose-grid">
-                                            {[
-                                                ("bodyHeight", text.body_height),
-                                                ("bodyPitch", text.body_pitch),
-                                                ("bodyRoll", text.body_roll),
-                                                ("bodyYaw", text.body_yaw),
-                                                ("headNeck", text.head_neck),
-                                                ("headPitch", text.head_pitch),
-                                                ("headYaw", text.head_yaw),
-                                                ("headRoll", text.head_roll),
-                                            ].into_iter().map(|(axis, name)| {
-                                                let minus = axis.to_owned();
-                                                let plus = axis.to_owned();
-                                                view! {
-                                                    <div class="pose-row">
-                                                        <span>{name}</span>
-                                                        <button type="button" class="chip" on:click=move |_| {
-                                                            send("pose", vec![Value::String(minus.clone()), json(-1.0)]);
-                                                        }>"−"</button>
-                                                        <button type="button" class="chip" on:click=move |_| {
-                                                            send("pose", vec![Value::String(plus.clone()), json(1.0)]);
-                                                        }>"+"</button>
-                                                    </div>
-                                                }
-                                            }).collect_view()}
-                                        </div>
-                                    </div>
+                                    <button type="button" class="ctl-key" on:click=move |_| toggle_pause()>
+                                        {move || if paused.get() {
+                                            glyph("M8 5.5v13l10.5-6.5Z")
+                                        } else {
+                                            glyph("M9 5v14M15 5v14")
+                                        }}
+                                        <span class="ctl-name">
+                                            {move || if paused.get() { text.run_resume } else { text.run_pause }}
+                                        </span>
+                                        <kbd class="keycap">"T"</kbd>
+                                    </button>
                                 </div>
                             </div>
                         </div>
 
-                        <div class="card logs-card">
-                            <div class="card-head">
-                                <h2>{text.viewer_logs}</h2>
-                                <button type="button" class="ghost" on:click=copy_command>
-                                    {text.copy_command}
-                                </button>
+                        <div class="sim-log">
+                            <div class="log-head">
+                                <h2>{text.sim_log}</h2>
+                                <label class="follow">
+                                    <input
+                                        type="checkbox"
+                                        prop:checked=move || follow.get()
+                                        on:change=move |event| set_follow.set(event_target_checked(&event))
+                                    />
+                                    <span>{text.follow_latest}</span>
+                                </label>
                             </div>
-                            {move || match status.get() {
-                                Some(state) if !state.logs.is_empty() => view! {
-                                    <pre class="logs viewer-log">{state.logs.join("\n")}</pre>
-                                }.into_any(),
-                                _ => view! { <p class="note">{move || copy.get().no_logs}</p> }.into_any(),
-                            }}
+                            <div class="log-body" node_ref=log_node>
+                                {move || logs.get().join("\n")}
+                            </div>
                         </div>
-
-                        {move || facts.get().map(|facts| view! {
-                            <p class="endpoint">{format!("pid {} · {}x{}", facts.pid, facts.width, facts.height)}</p>
-                        })}
-                        {move || error.get().map(|message| view! {
-                            <p class="error-banner" role="alert">{message}</p>
-                        })}
-                        {move || status.get().and_then(|status| status.error).map(|message| view! {
-                            <p class="error-banner" role="alert">{message}</p>
-                        })}
 
                         <footer class="sim-footer">
-                            <p class="note">{move || copy.get().viewer_hint}</p>
-                            <button
-                                type="button"
-                                class="secondary"
-                                disabled=move || busy.get()
-                                on:click=stop
-                            >
-                                {move || if busy.get() { copy.get().stopping } else { copy.get().stop_viewer }}
+                            <span></span>
+                            <button type="button" class="primary" disabled=move || ending.get() on:click=end>
+                                {glyph("M14 4h5v5M19 4l-8 8M10 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4")}
+                                {text.end_simulation}
                             </button>
                         </footer>
                     </div>
@@ -701,230 +1225,451 @@ pub fn SimViewer(
                 let text = copy.get();
                 view! {
                     <div class="sim-picker">
-                        <div class="sim-bar">
-                            <p class="note sim-note">{text.official_missing}</p>
-                            <div class="segmented" role="tablist">
-                                <button
-                                    type="button"
-                                    role="tab"
-                                    class="segment"
-                                    class:active=move || tab.get() == Tab::Onnx
-                                    aria-selected=move || (tab.get() == Tab::Onnx).to_string()
-                                    on:click=move |_| set_tab.set(Tab::Onnx)
-                                >
-                                    {text.tab_onnx}
-                                </button>
-                                <button
-                                    type="button"
-                                    role="tab"
-                                    class="segment"
-                                    class:active=move || tab.get() == Tab::Checkpoint
-                                    aria-selected=move || (tab.get() == Tab::Checkpoint).to_string()
-                                    on:click=move |_| set_tab.set(Tab::Checkpoint)
-                                >
-                                    {text.tab_checkpoint}
-                                </button>
-                            </div>
+                        <header class="sim-head">
+                            <h1 class="sim-title">{text.sim_title}</h1>
+                            <button
+                                type="button"
+                                class="sim-manage"
+                                on:click=move |_| set_panel.set(Panel::Models)
+                            >
+                                {text.manage_models}
+                            </button>
+                        </header>
+
+                        <div class="segmented" role="tablist">
+                            <button
+                                type="button"
+                                role="tab"
+                                class="segment"
+                                class:active=move || mode.get() == Mode::Onnx
+                                aria-selected=move || (mode.get() == Mode::Onnx).to_string()
+                                on:click=move |_| set_mode.set(Mode::Onnx)
+                            >
+                                {text.tab_onnx}
+                            </button>
+                            <button
+                                type="button"
+                                role="tab"
+                                class="segment"
+                                class:active=move || mode.get() == Mode::Checkpoint
+                                aria-selected=move || (mode.get() == Mode::Checkpoint).to_string()
+                                on:click=move |_| set_mode.set(Mode::Checkpoint)
+                            >
+                                {text.tab_checkpoint}
+                            </button>
                         </div>
 
-                        <div class="slot-grid">
-                            {Slot::ALL.into_iter().map(|slot| {
-                                let index = slot.index();
+                        <div class="sim-scroll">
+                            {move || if mode.get() == Mode::Onnx {
+                                let text = copy.get();
                                 view! {
-                                    <article class="slot-card">
-                                        <div class="slot-top">
-                                            <div class="slot-art">{slot_art(slot)}</div>
-                                            <span class="slot-kind">
-                                                {if slot.basic() { text.slot_basic } else { text.slot_action }}
-                                            </span>
-                                        </div>
-                                        <h3>{slot.name(&text)}</h3>
-                                        <p class="slot-hint">{slot.hint(&text)}</p>
-                                        <select
-                                            class="slot-select"
-                                            aria-label=slot.name(&text)
-                                            prop:value=move || selected.get()[index].clone()
-                                            on:change=move |event| choose(index, event_target_value(&event))
-                                        >
-                                            <option value="">{text.select_model}</option>
-                                            {move || visible.get().into_iter().map(|model| {
-                                                view! {
-                                                    <option value=model.id.clone()>{model.name.clone()}</option>
+                                    <div class="slot-grid">
+                                        {Slot::ALL.into_iter().map(|slot| {
+                                            let index = slot.index();
+                                            view! {
+                                                <article class="slot-card">
+                                                    <div class="slot-top">
+                                                        <div class="slot-thumb">{slot_art(slot)}</div>
+                                                        <div class="slot-copy">
+                                                            <span class="slot-badge">
+                                                                {if slot.basic() { text.slot_basic } else { text.slot_action }}
+                                                            </span>
+                                                            <h3 class="slot-title">{slot.name(&text)}</h3>
+                                                            <p class="slot-sub">{slot.hint(&text)}</p>
+                                                        </div>
+                                                    </div>
+                                                    <div class="slot-field">
+                                                        <button
+                                                            type="button"
+                                                            class="slot-select"
+                                                            aria-haspopup="listbox"
+                                                            aria-expanded=move || (menu.get() == Some(index)).to_string()
+                                                            on:click=move |_| {
+                                                                set_checkpoint_menu.set(false);
+                                                                set_menu.update(|open| {
+                                                                    *open = if *open == Some(index) { None } else { Some(index) };
+                                                                });
+                                                            }
+                                                        >
+                                                            <span class="slot-select-label">
+                                                                {move || {
+                                                                    let text = copy.get();
+                                                                    match onnx.get()[index].clone() {
+                                                                        None => text.official_default.to_owned(),
+                                                                        Some(id) => models
+                                                                            .get()
+                                                                            .into_iter()
+                                                                            .find(|model| model.id == id)
+                                                                            .map(|model| model.name)
+                                                                            .unwrap_or(id),
+                                                                    }
+                                                                }}
+                                                            </span>
+                                                            {move || onnx.get()[index].is_none().then(|| view! {
+                                                                <span class="slot-pill">{text.official}</span>
+                                                            })}
+                                                            {glyph("M6 9l6 6 6-6")}
+                                                        </button>
+                                                        {move || (menu.get() == Some(index)).then(|| view! {
+                                                            <div class="menu-scrim" on:click=move |_| set_menu.set(None)></div>
+                                                        })}
+                                                        {move || (menu.get() == Some(index)).then(|| {
+                                                            let text = copy.get();
+                                                            let local = candidates(&models.get(), slot);
+                                                            view! {
+                                                                <div class="slot-menu" role="listbox">
+                                                                    <button type="button" class="slot-menu-item" on:click=move |_| choose(index, None)>
+                                                                        <span class="slot-menu-check">
+                                                                            {move || onnx.get()[index].is_none().then(|| glyph("M5 12l5 5L20 7"))}
+                                                                        </span>
+                                                                        <span>{text.official_latest}</span>
+                                                                    </button>
+                                                                    <p class="slot-menu-label">{text.software_library}</p>
+                                                                    {if local.is_empty() {
+                                                                        view! {
+                                                                            <p class="slot-menu-empty">{text.no_slot_models}</p>
+                                                                        }.into_any()
+                                                                    } else {
+                                                                        local.into_iter().map(|model| {
+                                                                            let id = model.id.clone();
+                                                                            let selected = move || {
+                                                                                onnx.get()[index].as_deref() == Some(id.as_str())
+                                                                            };
+                                                                            view! {
+                                                                                <button
+                                                                                    type="button"
+                                                                                    class="slot-menu-item"
+                                                                                    on:click=move |_| choose(index, Some(model.id.clone()))
+                                                                                >
+                                                                                    <span class="slot-menu-check">
+                                                                                        {move || selected().then(|| glyph("M5 12l5 5L20 7"))}
+                                                                                    </span>
+                                                                                    <span>{model.name.clone()}</span>
+                                                                                </button>
+                                                                            }
+                                                                        }).collect_view().into_any()
+                                                                    }}
+                                                                    <div class="slot-menu-sep"></div>
+                                                                    <button type="button" class="slot-menu-item" on:click=move |_| choose(index, None)>
+                                                                        <span class="slot-menu-check"></span>
+                                                                        <span>{text.restore_official}</span>
+                                                                    </button>
+                                                                </div>
+                                                            }
+                                                        })}
+                                                    </div>
+                                                    <p class="slot-source">
+                                                        {move || if onnx.get()[index].is_none() {
+                                                            text.source_official
+                                                        } else {
+                                                            text.source_local
+                                                        }}
+                                                    </p>
+                                                </article>
+                                            }
+                                        }).collect_view()}
+                                    </div>
+                                }.into_any()
+                            } else {
+                                let text = copy.get();
+                                view! {
+                                    <div class="checkpoint-card">
+                                        <h3>{text.checkpoint_title}</h3>
+                                        <p class="checkpoint-sub">{text.model}</p>
+                                        <div class="slot-field">
+                                            <button
+                                                type="button"
+                                                class="slot-select"
+                                                aria-haspopup="listbox"
+                                                aria-expanded=move || checkpoint_menu.get().to_string()
+                                                on:click=move |_| {
+                                                    set_menu.set(None);
+                                                    set_checkpoint_menu.update(|open| *open = !*open);
                                                 }
-                                            }).collect_view()}
-                                        </select>
-                                        {move || (tab.get() == Tab::Checkpoint && !selected.get()[index].is_empty()).then(|| view! {
-                                            <input
-                                                type="text"
-                                                class="slot-task"
-                                                placeholder=text.task_hint
-                                                prop:value=move || checkpoint_tasks.get()[index].clone()
-                                                on:input=move |event| {
-                                                    let value = event_target_value(&event);
-                                                    set_checkpoint_tasks.update(|tasks| tasks[index] = value);
-                                                }
-                                            />
-                                        })}
-                                        <p class="slot-source">
-                                            {move || {
+                                            >
+                                                <span class="slot-select-label">
+                                                    {move || match checkpoint.get() {
+                                                        None => text.select_checkpoint.to_owned(),
+                                                        Some(id) => models
+                                                            .get()
+                                                            .into_iter()
+                                                            .find(|model| model.id == id)
+                                                            .map(|model| model.name)
+                                                            .unwrap_or(id),
+                                                    }}
+                                                </span>
+                                                {glyph("M6 9l6 6 6-6")}
+                                            </button>
+                                            {move || checkpoint_menu.get().then(|| view! {
+                                                <div class="menu-scrim" on:click=move |_| set_checkpoint_menu.set(false)></div>
+                                            })}
+                                            {move || checkpoint_menu.get().then(|| {
                                                 let text = copy.get();
-                                                if selected.get()[index].is_empty() {
-                                                    text.source_none
-                                                } else {
-                                                    text.source_local
+                                                let checkpoints: Vec<ModelRecord> = models
+                                                    .get()
+                                                    .into_iter()
+                                                    .filter(|model| model.kind == ModelKind::Checkpoint)
+                                                    .collect();
+                                                view! {
+                                                    <div class="slot-menu checkpoint-menu" role="listbox">
+                                                        {if checkpoints.is_empty() {
+                                                            view! {
+                                                                <p class="slot-menu-empty">{text.no_checkpoints}</p>
+                                                            }.into_any()
+                                                        } else {
+                                                            checkpoints.into_iter().map(|model| {
+                                                                let id = model.id.clone();
+                                                                view! {
+                                                                    <button
+                                                                        type="button"
+                                                                        class="slot-menu-item"
+                                                                        on:click=move |_| {
+                                                                            set_checkpoint.set(Some(model.id.clone()));
+                                                                            set_checkpoint_menu.set(false);
+                                                                        }
+                                                                    >
+                                                                        <span class="slot-menu-check">
+                                                                            {move || (checkpoint.get().as_deref() == Some(id.as_str())).then(|| glyph("M5 12l5 5L20 7"))}
+                                                                        </span>
+                                                                        <span>{model.name.clone()}</span>
+                                                                    </button>
+                                                                }
+                                                            }).collect_view().into_any()
+                                                        }}
+                                                    </div>
                                                 }
-                                            }}
-                                        </p>
-                                    </article>
-                                }
-                            }).collect_view()}
-                        </div>
+                                            })}
+                                        </div>
+                                        <div class="checkpoint-actions">
+                                            <button type="button" class="link" on:click=move |_| set_panel.set(Panel::Models)>
+                                                {glyph("M12 5v14M5 12h14")}
+                                                {text.import_model}
+                                            </button>
+                                            <button type="button" class="link" on:click=move |_| set_panel.set(Panel::Models)>
+                                                {glyph("M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z")}
+                                                {text.browse_file}
+                                            </button>
+                                        </div>
+                                    </div>
+                                }.into_any()
+                            }}
 
-                        <details class="advanced">
-                            <summary>{text.advanced_params}</summary>
-                            <div class="fields viewer-fields">
-                                <label class="field">
-                                    <span>{text.rl_root}</span>
-                                    <input
-                                        type="text"
-                                        prop:value=move || rl_root.get()
-                                        placeholder=text.rl_root_hint
-                                        on:input=move |event| set_rl_root.set(event_target_value(&event))
-                                    />
-                                </label>
-                                <label class="field">
-                                    <span>{text.custom_scene}</span>
-                                    <input
-                                        type="text"
-                                        prop:value=move || scene.get()
-                                        placeholder=text.custom_scene_hint
-                                        on:input=move |event| set_scene.set(event_target_value(&event))
-                                    />
-                                </label>
-                                <label class="field">
-                                    <span>{text.colorway}</span>
-                                    <input
-                                        type="text"
-                                        prop:value=move || colorway.get()
-                                        placeholder=text.colorway_hint
-                                        on:input=move |event| set_colorway.set(event_target_value(&event))
-                                    />
-                                </label>
-                                <label class="field">
-                                    <span>{text.record_seconds}</span>
-                                    <input
-                                        type="number"
-                                        prop:value=move || record_seconds.get()
-                                        placeholder=text.record_seconds_hint
-                                        on:input=move |event| set_record_seconds.set(event_target_value(&event))
-                                    />
-                                </label>
-                                <label class="field">
-                                    <span>{text.save_csv}</span>
-                                    <input
-                                        type="text"
-                                        prop:value=move || save_csv.get()
-                                        placeholder=text.save_csv_hint
-                                        on:input=move |event| set_save_csv.set(event_target_value(&event))
-                                    />
-                                </label>
-                                <label class="field">
-                                    <span>{text.initial_velocity_x}</span>
-                                    <input
-                                        type="number"
-                                        step="0.05"
-                                        min="-0.2"
-                                        max="0.2"
-                                        prop:value=move || vel_x.get()
-                                        on:input=move |event| set_vel_x.set(event_target_value(&event))
-                                    />
-                                </label>
-                                <label class="field">
-                                    <span>{text.initial_velocity_y}</span>
-                                    <input
-                                        type="number"
-                                        step="0.05"
-                                        min="-0.1"
-                                        max="0.1"
-                                        prop:value=move || vel_y.get()
-                                        on:input=move |event| set_vel_y.set(event_target_value(&event))
-                                    />
-                                </label>
-                                <label class="field">
-                                    <span>{text.initial_velocity_yaw}</span>
-                                    <input
-                                        type="number"
-                                        step="0.05"
-                                        min="-0.5"
-                                        max="0.5"
-                                        prop:value=move || vel_yaw.get()
-                                        on:input=move |event| set_vel_yaw.set(event_target_value(&event))
-                                    />
-                                </label>
-                                <div class="field checks">
-                                    <label class="check">
-                                        <input
-                                            type="checkbox"
-                                            prop:checked=move || new_cmd_obs.get()
-                                            on:change=move |event| set_new_cmd_obs.set(event_target_checked(&event))
-                                        />
-                                        <span>{text.new_cmd_obs}</span>
-                                    </label>
-                                    <label class="check">
-                                        <input
-                                            type="checkbox"
-                                            prop:checked=move || no_bam.get()
-                                            on:change=move |event| set_no_bam.set(event_target_checked(&event))
-                                        />
-                                        <span>{text.no_bam}</span>
-                                    </label>
-                                </div>
-                                <p class="note field-note">{text.velocity_hint}</p>
+                            <div class="sim-advanced">
+                                <button type="button" class="adv-toggle" on:click=move |_| set_advanced.update(|open| *open = !*open)>
+                                    <span>{text.advanced_params}</span>
+                                    <span class="adv-chevron" class:open=move || advanced.get()>
+                                        {glyph("M6 9l6 6 6-6")}
+                                    </span>
+                                </button>
+
+                                {move || advanced.get().then(|| {
+                                    let text = copy.get();
+                                    view! {
+                                        <div class="adv-body">
+                                            <div class="adv-section">
+                                                <h4>{text.choose_project}</h4>
+                                                <label class="adv-field">
+                                                    <span>{text.rl_root}</span>
+                                                    <input
+                                                        type="text"
+                                                        prop:value=move || rl_root.get()
+                                                        placeholder=text.rl_root_hint
+                                                        on:input=move |event| set_rl_root.set(event_target_value(&event))
+                                                    />
+                                                </label>
+                                            </div>
+                                            <label class="adv-field adv-colorway">
+                                                <span>{text.colorway}</span>
+                                                <select
+                                                    class="adv-input"
+                                                    prop:value=move || colorway.get()
+                                                    on:change=move |event| set_colorway.set(event_target_value(&event))
+                                                >
+                                                    <option value="yellow">{text.color_yellow}</option>
+                                                    <option value="blue">{text.color_blue}</option>
+                                                    <option value="red">{text.color_red}</option>
+                                                    <option value="green">{text.color_green}</option>
+                                                </select>
+                                            </label>
+
+                                            <div class="adv-section">
+                                                <h4>{text.scene_motion}</h4>
+                                                <button
+                                                    type="button"
+                                                    class="adv-row"
+                                                    on:click=move |_| set_scene_open.update(|open| *open = !*open)
+                                                >
+                                                    <span>{text.custom_scene}</span>
+                                                    <span class="adv-chevron" class:open=move || scene_open.get()>
+                                                        {glyph("M6 9l6 6 6-6")}
+                                                    </span>
+                                                </button>
+                                                {move || scene_open.get().then(|| {
+                                                    let text = copy.get();
+                                                    view! {
+                                                        <div class="adv-nested">
+                                                            <label class="adv-field">
+                                                                <span>{text.trusted_scene}</span>
+                                                                <span class="adv-input-icon">
+                                                                    <input
+                                                                        type="text"
+                                                                        prop:value=move || scene.get()
+                                                                        placeholder=text.scene_path_hint
+                                                                        on:input=move |event| set_scene.set(event_target_value(&event))
+                                                                    />
+                                                                    {glyph("M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z")}
+                                                                </span>
+                                                            </label>
+                                                            <p class="adv-help">{text.scene_help}</p>
+                                                        </div>
+                                                    }
+                                                })}
+                                                <button
+                                                    type="button"
+                                                    class="adv-row"
+                                                    on:click=move |_| set_speed_open.update(|open| *open = !*open)
+                                                >
+                                                    <span>{text.initial_speed}</span>
+                                                    <span class="adv-chevron" class:open=move || speed_open.get()>
+                                                        {glyph("M6 9l6 6 6-6")}
+                                                    </span>
+                                                </button>
+                                                {move || speed_open.get().then(|| {
+                                                    let text = copy.get();
+                                                    view! {
+                                                        <div class="adv-nested">
+                                                            <label class="adv-field">
+                                                                <span>{text.speed_x_label}</span>
+                                                                <input
+                                                                    type="number"
+                                                                    step="0.05"
+                                                                    prop:value=move || vel_x.get()
+                                                                    on:input=move |event| set_vel_x.set(event_target_value(&event))
+                                                                />
+                                                            </label>
+                                                            <label class="adv-field">
+                                                                <span>{text.speed_y_label}</span>
+                                                                <input
+                                                                    type="number"
+                                                                    step="0.05"
+                                                                    prop:value=move || vel_y.get()
+                                                                    on:input=move |event| set_vel_y.set(event_target_value(&event))
+                                                                />
+                                                            </label>
+                                                            <label class="adv-field">
+                                                                <span>{text.speed_yaw_label}</span>
+                                                                <input
+                                                                    type="number"
+                                                                    step="0.05"
+                                                                    prop:value=move || vel_yaw.get()
+                                                                    on:input=move |event| set_vel_yaw.set(event_target_value(&event))
+                                                                />
+                                                            </label>
+                                                            <p class="adv-help">{text.speed_help}</p>
+                                                        </div>
+                                                    }
+                                                })}
+                                                <label class="adv-check">
+                                                    <input
+                                                        type="checkbox"
+                                                        prop:checked=move || save_csv.get()
+                                                        on:change=move |event| set_save_csv.set(event_target_checked(&event))
+                                                    />
+                                                    <span>{text.save_csv_track}</span>
+                                                </label>
+                                                <button type="button" class="adv-action" on:click=copy_command>
+                                                    {text.copy_command}
+                                                </button>
+                                            </div>
+
+                                            <div class="adv-section">
+                                                <button
+                                                    type="button"
+                                                    class="adv-row"
+                                                    on:click=move |_| set_record_open.update(|open| *open = !*open)
+                                                >
+                                                    <span>{text.record_section}</span>
+                                                    <span class="adv-chevron" class:open=move || record_open.get()>
+                                                        {glyph("M6 9l6 6 6-6")}
+                                                    </span>
+                                                </button>
+                                                {move || record_open.get().then(|| {
+                                                    let text = copy.get();
+                                                    view! {
+                                                        <div class="adv-nested">
+                                                            <p class="adv-help">{text.record_help}</p>
+                                                            {move || last_record.get().map(|record| view! {
+                                                                <div class="adv-record">
+                                                                    <p class="adv-record-title">{text.record_simulation}</p>
+                                                                    <p>{text.record_project}{record.project}</p>
+                                                                    <p>
+                                                                        {format!("PID: {}；{}", record.pid, record.time)}
+                                                                    </p>
+                                                                    <p>{format!("{}{}；", text.record_exit, record.exit)}</p>
+                                                                    <button
+                                                                        type="button"
+                                                                        class="adv-remove"
+                                                                        on:click=move |_| set_last_record.set(None)
+                                                                    >
+                                                                        {text.verify_remove}
+                                                                    </button>
+                                                                </div>
+                                                            })}
+                                                        </div>
+                                                    }
+                                                })}
+                                            </div>
+                                        </div>
+                                    }
+                                })}
                             </div>
-                        </details>
 
-                        {move || error.get().map(|message| view! {
-                            <p class="error-banner" role="alert">{message}</p>
-                        })}
+                            {move || error.get().map(|message| view! {
+                                <p class="error-banner" role="alert">{message}</p>
+                            })}
+                        </div>
 
                         <footer class="sim-footer">
-                            <p class="note">
-                                {move || {
-                                    let text = copy.get();
-                                    let bound = bound.get();
-                                    let unbound = 6 - bound;
-                                    format!("{bound}{}{unbound}{}", text.slots_bound, text.slots_unbound)
-                                }}
-                            </p>
-                            <div class="sim-footer-actions">
-                                <button type="button" class="ghost" on:click=restore>
-                                    {text.restore_defaults}
-                                </button>
+                            {move || (mode.get() == Mode::Onnx).then(|| view! {
+                                <p class="sim-count">
+                                    {format!(
+                                        "{}{}{}{}",
+                                        official_count.get(),
+                                        text.slots_official,
+                                        local_count.get(),
+                                        text.slots_local,
+                                    )}
+                                </p>
+                            })}
+                            {move || (mode.get() == Mode::Checkpoint).then(|| view! { <span></span> })}
+                            <div class="sim-actions">
+                                {move || (mode.get() == Mode::Onnx).then(|| view! {
+                                    <button type="button" class="link" on:click=restore>
+                                        {text.restore_defaults}
+                                    </button>
+                                })}
                                 <button
                                     type="button"
                                     class="primary"
-                                    disabled=move || busy.get() || bound.get() == 0
+                                    disabled=move || busy.get() || (mode.get() == Mode::Checkpoint && checkpoint.get().is_none())
                                     on:click=start
                                 >
-                                    {move || if busy.get() { copy.get().starting_viewer } else { copy.get().start_viewer }}
+                                    {glyph("M8 5.5v13l10.5-6.5Z")}
+                                    {move || if busy.get() { text.starting_viewer } else { text.start_viewer }}
                                 </button>
                             </div>
                         </footer>
+
+                        {move || toast.get().map(|message| view! {
+                            <div class="toast" role="status">
+                                {glyph("M12 8v5M12 16h.01M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Z")}
+                                <span>{message}</span>
+                            </div>
+                        })}
                     </div>
                 }.into_any()
             }}
         </div>
-    }
-}
-
-fn slot_of(model: ResolvedModel, task: Option<String>) -> ViewerSlot {
-    ViewerSlot {
-        path: model.path,
-        task: if model.kind == ModelKind::Checkpoint {
-            task.or(model.task)
-        } else {
-            None
-        },
     }
 }
 

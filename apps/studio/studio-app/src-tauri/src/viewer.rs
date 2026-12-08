@@ -252,6 +252,11 @@ impl ViewerState {
         Ok(facts)
     }
 
+    /// The command a start with this request would run, without starting it.
+    pub fn preview(&self, request: ViewerRequest) -> Result<String> {
+        Ok(Spec::validate(&request)?.command)
+    }
+
     pub fn stop(&self) -> Result<()> {
         let viewer = {
             let mut slot = self
@@ -398,6 +403,17 @@ impl ResolvedModels {
     }
 }
 
+fn auto_csv(root: &Path) -> Result<PathBuf> {
+    let directory = root.join(".studio/exports");
+    std::fs::create_dir_all(&directory)
+        .map_err(|error| launch_error(format!("creating {}: {error}", directory.display())))?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis())
+        .unwrap_or(0);
+    Ok(directory.join(format!("sim-{stamp}.csv")))
+}
+
 fn slot_model(
     slot: Option<&ViewerSlot>,
     root: &Path,
@@ -444,6 +460,7 @@ impl Spec {
             return Err(request_error("a custom scene must be an .xml file"));
         }
         let save_csv = match request.save_csv.as_deref().map(str::trim) {
+            Some("auto") => Some(auto_csv(&root)?),
             Some(path) if !path.is_empty() => {
                 let path = PathBuf::from(path);
                 if !path.is_absolute() {
@@ -1052,6 +1069,29 @@ mod tests {
         assert!(spec.command.contains("--walking"));
         assert!(spec.command.contains("--lin-vel-x 0.1"));
         assert!(spec.command.contains("--new-cmd-obs"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_preview_names_the_same_command_without_starting() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        std::fs::create_dir_all(root.join("scripts")).unwrap();
+        std::fs::write(root.join("scripts/infer_policy.py"), b"# fake\n").unwrap();
+        write(&root.join(".venv/bin/python"), "#!/bin/sh\n", true);
+        let model = root.join("walking.onnx");
+        std::fs::write(&model, b"x").unwrap();
+        let mut request = request(root);
+        request.slots.walking = slot(&model);
+
+        let state = ViewerState::new();
+        let preview = state.preview(request.clone()).unwrap();
+        assert_eq!(preview, Spec::validate(&request).unwrap().command);
+
+        request.save_csv = Some("auto".to_owned());
+        let preview = state.preview(request).unwrap();
+        assert!(preview.contains("--save-csv"), "{preview}");
+        assert!(preview.contains(".studio/exports/sim-"), "{preview}");
     }
 
     #[cfg(unix)]

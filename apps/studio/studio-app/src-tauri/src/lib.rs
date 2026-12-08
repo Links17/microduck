@@ -60,6 +60,7 @@ pub fn run() {
             commands::sim_stop,
             commands::sim_status,
             commands::viewer_start,
+            commands::viewer_preview,
             commands::viewer_stop,
             commands::viewer_status,
             commands::viewer_camera,
