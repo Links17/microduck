@@ -11,7 +11,7 @@ use studio_core::Locale;
 use crate::api::{self, RobotStateView, SessionFacts};
 use crate::connect::ConnectPanel;
 use crate::copy::catalog;
-use crate::deploy::DeployPanel;
+use crate::deployment::DeploymentPanel;
 use crate::models::ModelsPanel;
 use crate::panel::Panel;
 use crate::product::ProductSelect;
@@ -287,7 +287,7 @@ pub fn App() -> impl IntoView {
                                     <ModelsPanel locale=locale set_panel=set_panel />
                                 }.into_any(),
                                 Panel::Deploy => view! {
-                                    <DeployPanel session=session locale=locale />
+                                    <DeploymentPanel session=session locale=locale set_panel=set_panel />
                                 }.into_any(),
                             }}
                         </main>

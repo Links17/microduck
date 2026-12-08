@@ -82,7 +82,7 @@ fn number(value: &str) -> Option<f64> {
         .filter(|value| value.is_finite())
 }
 
-fn candidates(models: &[ModelRecord], slot: Slot) -> Vec<ModelRecord> {
+pub(crate) fn candidates(models: &[ModelRecord], slot: Slot) -> Vec<ModelRecord> {
     models
         .iter()
         .filter(|model| {
@@ -96,7 +96,7 @@ fn candidates(models: &[ModelRecord], slot: Slot) -> Vec<ModelRecord> {
         .collect()
 }
 
-fn glyph(path: &'static str) -> impl IntoView {
+pub(crate) fn glyph(path: &'static str) -> impl IntoView {
     view! {
         <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d=path />

@@ -34,6 +34,7 @@
 | ONNX export | `microduck_rl scripts/export.py`; `Library::export` | implemented (local or SSH, task choice, local checkpoint candidates, optional motion and save location; same walking checkpoint compared with the installed WonderRL export script on CPU: all 14 actions matched for 128 deterministic 61D observations (seed 20261208); registration failure permits retry to the same save path; desktop interruption recovery remains unverified) |
 | W&B run export | Observed advanced export dialog; runtime export CLI | implemented (entity/project/run, optional motion and local ONNX output; live W&B validation pending) |
 | Official model download | Official catalog and HTTP sidecars | out |
+| Six-slot console deployment | WonderRL macOS deployment page and HTTP console on 8090; local console test | approx (macOS zh/dark disconnected capture, 1440 × 900 points at 2×: 2.80% full-window pixels differ by more than 16 RGB levels, 2.04% within the deployment panel). Online model inspection, library or freshly downloaded official selection, binary upload, device SHA256 readback, deployment log; offline receiver is outside the online console workflow |
 | Deploy to robot | `robot_deployment`, `microduck_backend`; `ui/src/deploy.rs` | approx (HF `publish` + `policy.fetch`; path load for a shared filesystem) |
 | SHA256, provenance confirmation, uncertain result | `robot_deployment` strings; `LoadOutcome::uncertain` | exact (re-reads `robot.policies`) |
 | Auto-update | `updates/*` | out v1 (release machinery stays `daemon-v*`) |

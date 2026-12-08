@@ -719,6 +719,35 @@ fn display_name(path: &Path) -> String {
         .to_owned()
 }
 
+pub fn download_official_policy(
+    slot: studio_core::domain::ModelSlot,
+) -> Result<(tempfile::TempDir, PathBuf)> {
+    let file = [
+        "velocity.onnx",
+        "stand.onnx",
+        "sitstand.onnx",
+        "ground_pick.onnx",
+        "ball_kick_left.onnx",
+        "ball_kick_right.onnx",
+    ][slot.index()];
+    let url = format!("https://wonderrl.hiwonder.com.cn/download/WonderDuck/{file}");
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join(file);
+    let response = ureq::get(&url)
+        .timeout(std::time::Duration::from_secs(60))
+        .call()
+        .map_err(|e| {
+            Error::with_code(ErrorCode::RuntimeInstall, format!("官方模型下载失败：{e}"))
+        })?;
+    let mut output = std::fs::File::create(&path)?;
+    let limit = 64 * 1024 * 1024;
+    let size = std::io::copy(&mut response.into_reader().take(limit + 1), &mut output)?;
+    if size > limit {
+        return Err(invalid(&path, "official policy exceeds 64 MiB"));
+    }
+    Ok((directory, path))
+}
+
 pub fn sha256_file(path: &Path) -> Result<String> {
     let mut file = std::fs::File::open(path).map_err(|error| invalid(path, error))?;
     let mut hasher = Sha256::new();

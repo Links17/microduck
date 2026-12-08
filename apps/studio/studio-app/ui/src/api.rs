@@ -809,3 +809,43 @@ where
 {
     crate::tauri::listen("sim-frame", on_frame).await
 }
+
+#[derive(Clone, Deserialize)]
+pub struct DeviceModel {
+    pub id: String,
+    pub path: String,
+    pub sha256: String,
+}
+#[derive(Serialize)]
+struct DeviceAddress {
+    host: String,
+    port: u16,
+}
+pub async fn deployment_inspect(host: String, port: u16) -> Result<Vec<DeviceModel>, UiError> {
+    invoke("deployment_inspect", DeviceAddress { host, port }).await
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DeviceApply {
+    host: String,
+    port: u16,
+    slot: studio_core::domain::ModelSlot,
+    model_id: Option<String>,
+}
+pub async fn deployment_apply(
+    host: String,
+    port: u16,
+    slot: studio_core::domain::ModelSlot,
+    model_id: Option<String>,
+) -> Result<DeviceModel, UiError> {
+    invoke(
+        "deployment_apply",
+        DeviceApply {
+            host,
+            port,
+            slot,
+            model_id,
+        },
+    )
+    .await
+}

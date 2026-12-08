@@ -724,3 +724,43 @@ pub async fn viewer_input(
     let state = state.inner().clone();
     blocking(move || state.input(request)).await
 }
+
+#[tauri::command]
+pub async fn deployment_inspect(
+    host: String,
+    port: u16,
+) -> Result<Vec<studio_robot::deployment::DeviceModel>, CommandError> {
+    Ok(studio_robot::deployment::Console::connect(&host, port)
+        .await?
+        .models()
+        .await?)
+}
+
+#[tauri::command]
+pub async fn deployment_apply(
+    state: State<'_, ModelState>,
+    host: String,
+    port: u16,
+    slot: studio_core::domain::ModelSlot,
+    model_id: Option<String>,
+) -> Result<studio_robot::deployment::DeviceModel, CommandError> {
+    let _download;
+    let (path, hash) = if let Some(id) = model_id {
+        let record = state
+            .list(None)?
+            .into_iter()
+            .find(|r| r.id == id)
+            .ok_or_else(|| Error::with_code(ErrorCode::ModelInvalid, "model record not found"))?;
+        (state.path(&id)?, Some(record.sha256))
+    } else {
+        let (directory, path) =
+            blocking(move || studio_runtime::library::download_official_policy(slot)).await?;
+        _download = directory;
+        (path.to_string_lossy().into_owned(), None)
+    };
+    let key = slot.console_id();
+    Ok(studio_robot::deployment::Console::connect(&host, port)
+        .await?
+        .apply(key, Path::new(&path), hash.as_deref())
+        .await?)
+}

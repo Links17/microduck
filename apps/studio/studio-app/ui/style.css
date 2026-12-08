@@ -2741,3 +2741,82 @@ button:focus-visible {
 .model-detail h2 { margin-bottom:12px }
 .model-detail .form-actions { padding-top:7px }
 .model-detail .form-actions .primary,.model-toolbar .primary,.model-dialog .form-actions .primary { margin-top:0 }
+
+.console-deploy {display:flex;flex-direction:column;height:100%;min-height:0;gap:16px;padding:24px;box-sizing:border-box}
+.console-deploy .sim-head {min-height:48px}
+.deploy-address {display:grid;grid-template-columns:minmax(120px,3fr) minmax(64px,1fr) auto auto;gap:12px;align-items:end;padding:12px;border:1px solid var(--border);border-radius:12px;background:var(--surface)}
+.deploy-address .field {gap:4px}
+.deploy-address .field span,.deploy-current,.deploy-tag,.deploy-submit small {font-size:11px;color:var(--muted)}
+.deploy-address input {height:36px}
+.deploy-address button,.deploy-submit button {height:34px;padding:0 14px;font-size:13px}
+.deploy-status {align-self:end;padding-bottom:5px;font-size:10px;color:var(--muted)}
+.deploy-status.online {color:#459a49}
+.deploy-scroll {flex:1;min-height:0;overflow:auto}
+.console-deploy .slot-card {padding:16px;gap:12px}
+.console-deploy .slot-grid {gap:16px}
+.console-deploy .slot-thumb {width:130px;height:130px}
+.console-deploy .slot-select {height:40px;color:var(--muted)}
+.console-deploy .slot-select.picked {border-color:var(--accent);color:var(--text)}
+.console-deploy .slot-menu small {display:block;color:var(--muted);font-size:11px}
+.console-deploy .sim-footer {border:0;padding:0}
+.deploy-submit {display:grid;justify-items:end;gap:5px}
+.deploy-current {margin-top:-6px}
+.deploy-error {color:var(--danger,#f25845);font-size:13px;margin:0}
+.deploy-scroll details {margin-top:16px;overflow-wrap:anywhere}
+@media(max-width:850px){.deploy-address{grid-template-columns:minmax(90px,1fr) 72px auto auto}.console-deploy .slot-thumb{width:80px;height:80px}}
+
+.deploy-unpick {position:absolute;right:28px;top:8px;width:22px;height:24px;padding:0;background:transparent;border:0;color:var(--muted);cursor:pointer}
+.deploy-tag {margin-right:24px}
+
+.frame:has(.console-deploy) {padding:12px;gap:12px}
+.frame:has(.console-deploy) > .rail {width:228px;padding-inline:14px}
+.frame:has(.console-deploy) .rail-head {height:96px;padding-top:48px}
+.console-deploy {padding:20px 24px 24px;font-family:"SF Pro Text",-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}
+.console-deploy .sim-head {min-height:52px}
+.console-deploy .sim-title {letter-spacing:0}
+.deploy-address {padding-block:13px}
+.deploy-address input {background:var(--surface-2);border-color:var(--border);border-radius:8px}
+.deploy-address .primary,.deploy-submit .primary {color:#fff;font-weight:600}
+.deploy-submit .primary:disabled {opacity:.32}
+.console-deploy .slot-card {min-height:240px}
+.console-deploy .slot-copy {gap:8px}
+.console-deploy .slot-badge {border:1px solid var(--border);background:transparent;border-radius:8px}
+.console-deploy .slot-select svg,.deploy-submit svg {fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.console-deploy .slot-menu {padding:0;background:var(--surface);border-radius:12px;overflow:hidden}
+.console-deploy .slot-menu-item {min-height:42px;padding:8px 14px;font-weight:600}
+.console-deploy .slot-menu-label {margin:0;padding:9px 14px 4px;border-top:1px solid var(--border)}
+.console-deploy .slot-menu-item:last-child {border-top:1px solid var(--border);border-radius:0}
+.console-deploy .slot-menu-item small {margin-top:4px;font-weight:400}
+.console-deploy {padding-right:22px}
+.console-deploy .sim-head {transform:translateY(-3px)}
+.console-deploy .sim-title {font-size:27px}
+.console-deploy .sim-head .sim-manage {margin-right:12px;font-size:14px}
+.console-deploy .slot-copy {gap:10px}
+.console-deploy .slot-title {font-size:18px}
+.console-deploy .slot-sub {font-size:12px}
+.console-deploy .slot-badge {font-size:11px}
+.console-deploy .slot-field {top:-3px}
+.console-deploy .slot-select {padding-inline:10px;font-size:12px}
+.console-deploy .slot-select svg {width:14px;height:14px}
+.console-deploy .deploy-current {transform:translateY(-1px)}
+.console-deploy .sim-count {font-size:13.5px}
+.console-deploy .deploy-submit .primary {padding-inline:12px;height:32px;font-size:12px}
+.console-deploy .deploy-submit .primary:disabled {background:#f79a2a;color:#fff;opacity:.30}
+
+@media(min-height:850px) and (min-width:1160px){.console-deploy .deploy-scroll:has(.slot-menu){overflow:visible}}
+.console-deploy .slot-menu-empty {padding:8px 14px;margin:0;font-size:12px}
+.console-deploy .slot-select {border-color:color-mix(in srgb,var(--text) 8%,var(--surface-2));padding-left:9px}
+.console-deploy .slot-select.picked {border-color:var(--accent)}
+.console-deploy .slot-select svg {margin-right:-2px}
+.console-deploy .slot-title {position:relative;top:1px}
+.console-deploy .slot-badge {position:relative;top:1px;padding-inline:7px}
+.console-deploy .sim-count {font-size:13.7px}
+.console-deploy .sim-head .sim-manage {font-size:13.5px}
+.deploy-address button {padding-inline:12px}
+.deploy-submit {gap:7px}
+.console-deploy .deploy-submit .primary {height:34px;padding-inline:14px}
+.console-deploy .deploy-submit .primary:disabled {opacity:1;filter:none;background:color-mix(in srgb,var(--accent) 30%,var(--bg));color:var(--faint);border-color:transparent}
+.frame:has(.console-deploy) {padding-top:10px;padding-right:10px}
+.frame:has(.console-deploy) .rail-head {height:98px}
+.console-deploy {padding-top:22px;padding-right:24px}
+.console-deploy .deploy-submit .primary:disabled {background:color-mix(in srgb,var(--accent) 31%,var(--bg))}

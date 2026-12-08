@@ -11,6 +11,8 @@ license.workspace = true
 webrtc = ["dep:futures-util", "dep:tokio-tungstenite", "dep:webrtc", "dep:rustls"]
 
 [dependencies]
+reqwest = { version = "0.13.4", default-features = false, features = ["json"] }
+sha2 = "0.11.0"
 studio-core = { path = "../studio-core" }
 duck-ipc-proto = { path = "../../../duck-ipc-proto" }
 async-trait = { workspace = true }

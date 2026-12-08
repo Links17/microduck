@@ -325,7 +325,9 @@ back with `ssh cat` and imports it. Publishing runs
 environment already has (`hf auth login` or `HF_TOKEN`); the studio never asks
 for or stores a token. The URL the command prints is recorded on the model.
 
-Deployment has two paths and says which one it used. `policy.fetch` matches a
+For a WonderDuck running its model console, the deployment panel inspects the host on port 8090 and uploads the selected ONNX files into loaded slots. Each upload is checked against the device-side SHA256 and filename before advancing to the next slot. Official selections download the slot-specific ONNX from the WonderRL distribution server and validate it before upload. A failed readback stops the batch.
+
+For a Microduck robotd session opened from the sidebar, deployment has two paths. `policy.fetch` matches a
 published repo into the robot's own library — the path for a networked duck.
 Loading by an absolute path is for a duck that can see this filesystem (the
 simulation twin or a developer board); the panel shows the chosen file's SHA256

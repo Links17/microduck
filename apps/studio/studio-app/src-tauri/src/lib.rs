@@ -95,6 +95,8 @@ pub fn run() {
             commands::model_set_slot,
             commands::model_delete,
             commands::model_path,
+            commands::deployment_inspect,
+            commands::deployment_apply,
             commands::models_resolve,
             commands::model_export,
             commands::model_publish,

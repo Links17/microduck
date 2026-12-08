@@ -1,4 +1,5 @@
 pub mod call;
+pub mod deployment;
 pub mod rpc;
 pub mod transport;
 

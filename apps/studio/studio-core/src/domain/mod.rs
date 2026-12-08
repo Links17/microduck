@@ -76,6 +76,11 @@ impl ModelSlot {
         matches!(self, Self::Walking | Self::Standing)
     }
 
+    /// Slot identifiers returned by the WonderDuck model console.
+    pub fn console_id(self) -> &'static str {
+        ["walk", "stand", "sitstand", "groundpick", "kickL", "kickR"][self.index()]
+    }
+
     pub fn matches(self, task: &str) -> bool {
         let task = task.to_ascii_lowercase();
         match self {
