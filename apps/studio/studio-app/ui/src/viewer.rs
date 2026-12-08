@@ -234,6 +234,7 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
     let bindings = crate::actions::load();
     let (custom, set_custom) = signal(Vec::<(String, String, Option<f64>)>::new());
     let initial = crate::panel::take_model();
+    let local_simulation = RwSignal::new(initial.is_some());
     let assigned = initial
         .as_ref()
         .and_then(|m| bindings.as_ref().ok()?.iter().find(|a| a.model == m.id))
@@ -847,12 +848,30 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
                     .find(|model| &model.id == id)
                     .map(|model| model.name)
             })
-            .unwrap_or_else(|| "velocity.onnx".to_owned())
+            .unwrap_or_else(|| "velstand.onnx".to_owned())
     });
 
     view! {
         <div class="sim-console">
-            {move || if done.get() {
+            {move || (!done.get() && facts.get().is_none()).then(|| view! {
+                <nav class="simulation-modes" aria-label=locale.get().pick("仿真模式","Simulation mode")>
+                    <button type="button" class="segment" class:active=move||!local_simulation.get()
+                        aria-pressed=move||!local_simulation.get() on:click=move |_|local_simulation.set(false)>
+                        {move||locale.get().pick("官方仿真器","Official simulator")}
+                    </button>
+                    <button type="button" class="segment" class:active=move||local_simulation.get()
+                        aria-pressed=move||local_simulation.get() on:click=move |_|local_simulation.set(true)>
+                        {move||locale.get().pick("本地模型仿真","Local model simulation")}
+                    </button>
+                </nav>
+            })}
+            {move || if !local_simulation.get() && !done.get() && facts.get().is_none() {
+                view! {
+                    <iframe class="official-simulator" title="Pollen Robotics Microduck Simulator"
+                        src="https://pollen-robotics-microduck-simulator.hf.space/"
+                        allow="autoplay; fullscreen; gamepad" allowfullscreen=true></iframe>
+                }.into_any()
+            } else if done.get() {
                 let text = copy.get();
                 view! {
                     <div class="summary-view">

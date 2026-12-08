@@ -154,28 +154,17 @@ The studio orchestrates Python MuJoCo; it does not reimplement physics or
 rendering. Two entry points share the twin
 ([`simulation.md`](simulation.md) owns the seam).
 
-The Simulate panel has two preparation modes over one viewer. **ONNX inference**
+The Simulate panel opens the Pollen Robotics Microduck Simulator Space. Local model simulation opens the policy preparation controls, and a model-library handoff enters that local workflow directly. **ONNX inference**
 shows the six robot policy slots — walking, standing, sit/stand, ground pick,
 left kick and right kick — as illustrated cards. A per-slot menu offers the
 official default, the local records whose task matches that slot, and a restore
-row. `viewer_defaults` discovers a local WonderRL installation and reads it in
-place: the six official ONNX files under
-`~/.config/WonderRL/official-models`, and the newest runtime project under
-`~/.config/WonderRL/runtimes` that carries both `scripts/infer_policy.py` and
-`.venv/bin/python`. Nothing is copied into the studio or its installer. The
-project pre-fills the repository root and the official files fill every slot the
-user has not bound to a local record; a local selection wins. A start resolves
-the local ids through `models_resolve` and passes the official paths directly.
-The official online feed has no endpoint here, so a machine without WonderRL
-still shows the official rows but cannot run them: a start then needs at least
-one local walking, standing or sit-stand model, and says which base is missing.
-Ground pick and both kicks stay optional; the runtime requires one of the three
-base policies and treats the rest as triggered behaviors. The same discovery
-points the custom-scene field at the runtime's inference scene
-(`…/wonderduck/robot/wonderduck/mujoco/scene_visual.xml`) when it exists, so a
-run opens in the checkered room the official app shows rather than the bare
-training plane `infer_policy.py` falls back to; the user can clear or replace
-the path. **Checkpoint
+row. Local simulation runs the Pollen microduck_rl checkout selected by
+MICRODUCK_RL_ROOT, the repository field or the default ~/Documents/github/microduck_rl.
+The Studio data directory's policies/current contains the official Pollen policy set
+installed by scripts/seed-policies.sh. Imported models override individual slots.
+The official inference script selects its robot scene according to the policies,
+including a ball for kicking. Users can still provide an explicit scene.
+**Checkpoint
 simulation** is a single panel over the model library: one `.pt` record is
 resolved, its recorded task selects the policy slot, and the backend exports it
 before the run. Both modes share the collapsible advanced block: repository

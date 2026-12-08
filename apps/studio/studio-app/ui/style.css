@@ -2800,3 +2800,6 @@ button:focus-visible {
 .wifi-setup select, .wifi-setup input { width: 100%; box-sizing: border-box; }
 .wifi-feedback { margin: 0; overflow-wrap: anywhere; }
 .wifi-feedback:empty { display: none; }
+
+.simulation-modes { display: flex; align-self: flex-start; flex: none; gap: 4px; padding: 3px; margin-bottom: 10px; background: var(--surface-2); border-radius: 10px; }
+.official-simulator { display: block; flex: 1; min-height: 0; width: 100%; border: 0; border-radius: 10px; background: var(--surface); }

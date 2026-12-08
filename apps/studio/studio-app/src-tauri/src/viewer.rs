@@ -57,8 +57,7 @@ pub struct ViewerSlots {
     pub kick_right: Option<ViewerSlot>,
 }
 
-/// Official policies and a runtime project found in a local WonderRL
-/// installation, in the six slot order the UI uses.
+/// Pollen policy weights and local Microduck simulation checkout.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ViewerDefaults {
@@ -66,23 +65,21 @@ pub struct ViewerDefaults {
     pub project: Option<String>,
     #[serde(default)]
     pub models: Vec<Option<String>>,
-    /// The runtime's inference scene: the room the official app shows, not the
-    /// bare training plane `infer_policy.py` falls back to.
+    /// None lets the official script select the scene for the active policies.
     #[serde(default)]
     pub scene: Option<String>,
 }
 
 const OFFICIAL_MODELS: [&str; 6] = [
-    "walk/velocity.onnx",
-    "stand/stand.onnx",
-    "sitstand/sitstand.onnx",
-    "groundpick/ground_pick.onnx",
-    "kickL/ball_kick_left.onnx",
-    "kickR/ball_kick_right.onnx",
+    "velstand.onnx",
+    "alpha_stand.onnx",
+    "alpha_sitstand.onnx",
+    "alpha_ground_pick.onnx",
+    "ball_kick_left.onnx",
+    "ball_kick_right.onnx",
 ];
 
-const INFERENCE_SCENE: &str =
-    "src/mjlab_microduck/wonderduck/robot/wonderduck/mujoco/scene_visual.xml";
+const MICRODUCK_SCENE: &str = "src/mjlab_microduck/robot/microduck/scene.xml";
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -441,64 +438,37 @@ impl ResolvedModels {
     }
 }
 
-/// Discover the official policies and runtime project of a local WonderRL
-/// installation. Nothing is copied; the paths are used as they are.
+/// Discover the official inference checkout and the policy set installed by seed-policies.sh.
 pub fn defaults() -> ViewerDefaults {
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_default();
-    let mut found = discover(&home.join(".config/WonderRL"));
-    if let Some(project) =
-        studio_runtime::export_runtime::ready(&crate::workspace::export_runtime_folder())
-    {
-        let scene = project.join(INFERENCE_SCENE);
-        found.scene = scene
-            .is_file()
-            .then(|| scene.to_string_lossy().into_owned());
-        found.project = Some(project.to_string_lossy().into_owned());
-    }
-    found
+    let project = std::env::var_os("MICRODUCK_RL_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join("Documents/github/microduck_rl"));
+    discover(&project, &workspace::data_dir().join("policies/current"))
 }
 
-fn discover(config: &Path) -> ViewerDefaults {
+fn discover(project: &Path, policies: &Path) -> ViewerDefaults {
     let models = OFFICIAL_MODELS
         .iter()
-        .map(|relative| {
-            let path = config.join("official-models").join(relative);
+        .map(|name| {
+            let path = policies.join(name);
             path.is_file().then(|| path.to_string_lossy().into_owned())
         })
         .collect();
-    let project = newest_project(&config.join("runtimes"));
-    let scene = project
-        .as_deref()
-        .map(|project| Path::new(project).join(INFERENCE_SCENE))
-        .filter(|scene| scene.is_file())
-        .map(|scene| scene.to_string_lossy().into_owned());
+    let ready = [
+        "scripts/infer_policy.py",
+        ".venv/bin/python",
+        MICRODUCK_SCENE,
+    ]
+    .iter()
+    .all(|file| project.join(file).is_file());
     ViewerDefaults {
-        project,
+        project: ready.then(|| project.to_string_lossy().into_owned()),
         models,
-        scene,
+        scene: None,
     }
-}
-
-fn newest_project(runtimes: &Path) -> Option<String> {
-    let mut newest: Option<(std::time::SystemTime, PathBuf)> = None;
-    for entry in std::fs::read_dir(runtimes).ok()?.flatten() {
-        let project = entry.path().join("project");
-        if !project.join("scripts/infer_policy.py").is_file()
-            || !project.join(".venv/bin/python").is_file()
-        {
-            continue;
-        }
-        let modified = entry
-            .metadata()
-            .and_then(|metadata| metadata.modified())
-            .unwrap_or(std::time::UNIX_EPOCH);
-        if newest.as_ref().is_none_or(|(time, _)| modified > *time) {
-            newest = Some((modified, project));
-        }
-    }
-    newest.map(|(_, project)| project.to_string_lossy().into_owned())
 }
 
 fn auto_csv(root: &Path) -> Result<PathBuf> {
@@ -1214,30 +1184,26 @@ mod tests {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, b"x").unwrap();
         }
-        let project = config.join("runtimes/wonderduck-abc/project");
+        let project = config.join("microduck_rl");
         std::fs::create_dir_all(project.join("scripts")).unwrap();
         std::fs::create_dir_all(project.join(".venv/bin")).unwrap();
-        std::fs::create_dir_all(project.join(INFERENCE_SCENE).parent().unwrap()).unwrap();
+        std::fs::create_dir_all(project.join(MICRODUCK_SCENE).parent().unwrap()).unwrap();
         std::fs::write(project.join("scripts/infer_policy.py"), b"# fake\n").unwrap();
         std::fs::write(project.join(".venv/bin/python"), b"# fake\n").unwrap();
-        std::fs::write(project.join(INFERENCE_SCENE), b"<mujoco/>").unwrap();
+        std::fs::write(project.join(MICRODUCK_SCENE), b"<mujoco/>").unwrap();
 
-        let found = discover(config);
+        let found = discover(&project, &config.join("official-models"));
         assert_eq!(found.models.len(), 6);
         assert!(found.models.iter().all(Option::is_some));
         let expected = project.to_string_lossy().into_owned();
         assert_eq!(found.project.as_deref(), Some(expected.as_str()));
-        let scene = project.join(INFERENCE_SCENE);
-        assert_eq!(
-            found.scene.as_deref(),
-            Some(scene.to_string_lossy().as_ref())
-        );
+        assert_eq!(found.scene, None);
     }
 
     #[test]
-    fn a_missing_wonderl_installation_yields_no_defaults() {
+    fn a_missing_pollen_installation_yields_no_defaults() {
         let directory = tempfile::tempdir().unwrap();
-        let found = discover(&directory.path().join("WonderRL"));
+        let found = discover(directory.path(), directory.path());
         assert_eq!(found.models.len(), 6);
         assert!(found.models.iter().all(Option::is_none));
         assert_eq!(found.project, None);
