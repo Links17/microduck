@@ -683,8 +683,8 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
             .enumerate()
             .filter_map(|(index, id)| id.map(|id| (index, id)))
             .collect();
-        if checkpoint_id.is_none() && picked.len() != 6 {
-            set_error.set(Some(text.start_needs_local.to_owned()));
+        if checkpoint_id.is_none() && !picked.iter().any(|(index, _)| *index < 3) {
+            set_error.set(Some(text.start_needs_base.to_owned()));
             return;
         }
         let root = rl_root.get_untracked();
@@ -790,8 +790,8 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
             .enumerate()
             .filter_map(|(index, id)| id.map(|id| (index, id)))
             .collect();
-        if checkpoint_id.is_none() && picked.len() != 6 {
-            set_toast.set(Some(text.start_needs_local.to_owned()));
+        if checkpoint_id.is_none() && !picked.iter().any(|(index, _)| *index < 3) {
+            set_toast.set(Some(text.start_needs_base.to_owned()));
             return;
         }
         let root = rl_root.get_untracked();

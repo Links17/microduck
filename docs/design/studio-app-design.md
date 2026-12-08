@@ -160,8 +160,11 @@ left kick and right kick — as illustrated cards. A per-slot menu offers the
 official default, the local records whose task matches that slot, and a restore
 row; a start resolves every chosen id to a file through `models_resolve` and
 needs all six. The official online feed WonderRL defaults to has no endpoint
-here, so the official rows are a visual default, not a runnable download, and a
-start says which local models are still missing. **Checkpoint simulation** is a
+here, so the official rows are a visual default, not a runnable download: a
+start needs at least one local walking, standing or sit-stand model, and says
+which base is missing. Ground pick and both kicks stay optional; the runtime
+requires one of the three base policies and treats the rest as triggered
+behaviors. **Checkpoint simulation** is a
 single panel over the model library: one `.pt` record is resolved, its recorded
 task selects the policy slot, and the backend exports it before the run. Both
 modes share the collapsible advanced block: repository root, colourway, custom
