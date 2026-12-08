@@ -2608,3 +2608,36 @@ button:focus-visible {
   outline-offset: 0;
 }
 .cloud-dialog .cloud-error { color: #e15a4f }
+
+.models-panel .model-list { margin-top: 8px; max-height: none; gap: 8px }
+.model-list-item { position: relative }
+.model-list-item .model-row { width: 100%; min-height: 86px; grid-template-areas: "name format" "meta meta" "hash hash"; gap: 3px 8px; background: transparent }
+.model-list-item .model-row.active { background: var(--accent-soft) }
+.model-list-item .model-name, .model-list-item .model-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.model-format { grid-area: format; align-self: center; font-size: 10px; color: var(--muted) }
+.model-list-item .model-hash { font-family: inherit; padding-right: 20px }
+.model-row-remove { position: absolute; bottom: 6px; right: 8px; width: 32px; height: 32px; display: grid; place-items: center; border: 0; background: transparent; color: var(--muted); cursor: pointer }
+.model-row-remove svg { width: 16px; fill: none; stroke: currentColor; stroke-width: 1.6 }
+.model-detail:has(>h2) { display: flex; flex-direction: column; overflow: auto; padding: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px }
+.model-detail h2 { font-size: 18px; margin: 0 0 14px; color: var(--muted) }
+.model-detail .session-facts { display: block; margin: 0 }
+.model-detail .session-facts > div { display: grid; grid-template-columns: 90px 1fr; align-items: center; min-height: 31px; border-bottom: 1px solid var(--border); padding: 0 }
+.model-detail .session-facts dt, .model-detail .session-facts dd { margin: 0; font-size: 13px }
+.model-detail details { margin: 12px 0; font-size: 13px; overflow-wrap: anywhere }
+.model-detail summary { display:flex; justify-content:space-between; align-items:center; cursor:pointer; font-weight:650; min-height:36px }
+.model-detail summary::-webkit-details-marker { display:none }
+.model-detail summary::after { content:""; width:7px; height:7px; border-right:2px solid var(--muted); border-bottom:2px solid var(--muted); transform:rotate(45deg); margin-right:8px }
+.model-detail details[open] summary::after { transform:rotate(225deg) }
+.model-detail details p { margin: 2px 0; color: var(--muted) }
+.model-detail > .form-actions { margin-top: auto; border-top: 1px solid var(--border); padding-top: 8px; justify-content: flex-end }
+.model-detail > .form-actions button { height: 32px; border: 1px solid var(--border); border-radius: 8px; padding: 0 12px }
+.model-record-dialog { width: min(420px,100%); padding: 20px 22px 14px }
+.model-record-dialog h2 { font-size: 18px; margin: 0 0 18px }
+.model-record-dialog p { margin: 0; font-size: 13px; color:var(--muted); overflow-wrap:anywhere }
+.model-record-dialog .form-actions { border-top:1px solid var(--border); justify-content:flex-end; margin-top:20px; padding-top:12px }
+.model-detail > .field { flex: none; gap: 4px }
+.model-detail .field select { appearance: none; height: 40px; background: var(--surface-2); padding: 0 32px 0 12px }
+.model-detail > .field { position: relative }
+.model-detail > .field::after { content: ""; position: absolute; right: 18px; bottom: 17px; width: 7px; height: 7px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); pointer-events: none }
+.model-detail .session-facts dt, .model-detail .session-facts dd { font-weight: 450; letter-spacing: normal; text-transform: none }
+.model-detail > .form-actions .primary { color: white }

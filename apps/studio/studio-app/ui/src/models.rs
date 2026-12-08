@@ -24,18 +24,14 @@ fn blank(value: String) -> Option<String> {
     (!value.is_empty()).then_some(value)
 }
 
-fn size(bytes: u64) -> String {
-    if bytes >= 1024 * 1024 {
-        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
-    } else {
-        format!("{} KB", bytes.div_ceil(1024).max(1))
-    }
+fn filename(record: &ModelRecord) -> &str {
+    &record.file
 }
 
-fn kind_label(kind: ModelKind, text: &ModelsText) -> &'static str {
+fn format_label(kind: ModelKind) -> &'static str {
     match kind {
-        ModelKind::Checkpoint => text.kind_checkpoint,
-        ModelKind::Onnx => text.kind_onnx,
+        ModelKind::Checkpoint => "PT",
+        ModelKind::Onnx => "ONNX",
     }
 }
 
@@ -44,16 +40,6 @@ fn origin_label(origin: ModelOrigin, text: &ModelsText) -> &'static str {
         ModelOrigin::Imported => text.import,
         ModelOrigin::Exported => text.export,
         ModelOrigin::Fetched => text.fetched,
-    }
-}
-
-fn contract_label(record: &ModelRecord) -> String {
-    match &record.contract {
-        Some(contract) => format!(
-            "{} · {} → {}",
-            contract.name, contract.observation, contract.action
-        ),
-        None => "—".to_owned(),
     }
 }
 
@@ -69,10 +55,21 @@ fn registered_at(millis: u64) -> String {
     )
 }
 
+fn registered_time(millis: u64) -> String {
+    let date = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(millis as f64));
+    format!(
+        "{}:{:02}.{:03}",
+        registered_at(millis),
+        date.get_seconds(),
+        date.get_milliseconds()
+    )
+}
+
 fn matches_query(record: &ModelRecord, query: &str) -> bool {
     let needle = query.trim().to_lowercase();
     needle.is_empty()
         || record.name.to_lowercase().contains(&needle)
+        || filename(record).to_lowercase().contains(&needle)
         || record
             .task
             .as_deref()
@@ -134,6 +131,7 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) ->
             }
         }
     });
+    let (files_open, set_files_open) = signal(false);
     let (name_edit, set_name_edit) = signal(String::new());
 
     let (remote, set_remote) = signal(false);
@@ -203,6 +201,11 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) ->
     let open = move |which| {
         set_error.set(None);
         set_deploy_export.set(false);
+        if which == ModelDialog::Rename
+            && let Some(record) = selected.get_untracked()
+        {
+            set_name_edit.set(record.name);
+        }
         set_dialog.set(Some(which));
     };
     let choose = move |record: ModelRecord| {
@@ -426,22 +429,23 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) ->
                                         .into_iter()
                                         .map(|record| {
                                             let current = record.clone();
+                                            let remove_record = record.clone();
                                             let active = move || selected.get().is_some_and(|picked| picked.id == current.id);
                                             view! {
-                                                <button
+                                                <div class="model-list-item"><button
                                                     type="button"
                                                     class="model-row"
                                                     class:active=active
                                                     on:click=move |_| choose(record.clone())
                                                 >
                                                     <span class="model-name">{record.name.clone()}</span>
-                                                    <span class="model-meta">
-                                                        {kind_label(record.kind, &text)}
-                                                        " · "
-                                                        {contract_label(&record)}
-                                                    </span>
-                                                    <span class="model-hash">{registered_at(record.imported_at)}</span>
+                                                    <span class="model-format">{format_label(record.kind)}</span>
+                                                    <span class="model-meta">{filename(&record).to_owned()}</span>
+                                                    <span class="model-hash">{move || locale.get().pick("添加于 ", "Added ")}{registered_at(record.imported_at)}</span>
                                                 </button>
+                                                <button class="model-row-remove" aria-label=move || locale.get().pick("移除记录","Remove record") on:click=move |_| {choose(remove_record.clone()); open(ModelDialog::Remove);}>
+                                                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg>
+                                                </button></div>
                                             }
                                         })
                                         .collect_view()}
@@ -462,17 +466,11 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) ->
                                 let is_checkpoint=record.kind==ModelKind::Checkpoint;
                                 let mut simulation=record.clone();
                                 if simulation.task.is_none() {simulation.task=blank(task.get());}let deployment=record.clone();let training=record.clone();
-                                let filename=record.file.clone();
+                                let file=filename(&record).to_owned();
                                 let info=vec![
-                                    (text.kind, if is_checkpoint {"PT"} else {"ONNX"}.to_owned()),
+                                    (locale.get().pick("格式","Format"), format_label(record.kind).to_owned()),
                                     (text.origin,origin_label(record.origin,&text).to_owned()),
-                                    (text.path,filename),
-                                ];
-                                let details=vec![
-                                    (text.contract, contract_label(&record)),
-                                    (text.bytes, size(record.bytes)),
-                                    (text.task, record.task.clone().unwrap_or_else(|| "—".to_owned())),
-                                    (text.sha256, record.sha256.clone()),
+                                    (locale.get().pick("文件","File"),file),
                                 ];
                                 let id=record.id.clone();
                                 view! {
@@ -494,7 +492,7 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) ->
                                             </select>
                                         </label>}
                                     })}
-                                    <details><summary>{move || locale.get().pick("文件详情","File details")}</summary><p>{move || selected_path.get().flatten().unwrap_or_default()}</p><p>{registered_at(record.imported_at)}</p>
+                                    <details open=move || files_open.get()><summary on:click=move |event| {event.prevent_default();set_files_open.update(|open| *open = !*open);}>{move || locale.get().pick("文件详情","File details")}</summary><p>{move || selected_path.get().flatten().unwrap_or_default()}</p><p>{move || locale.get().pick("登记时间 ","Registered ")}{registered_time(record.imported_at)}</p>
                                         <button class="ghost" on:click=move |_| {
                                             let id=id.clone();
                                             spawn_local(async move {
@@ -504,7 +502,7 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) ->
                                                 }
                                             });
                                         }>{move || locale.get().pick("复制路径","Copy path")}</button>
-                                        {facts(details)}
+
                                         {(!is_checkpoint).then(||view!{<button class="secondary" on:click=move |_| open(ModelDialog::Publish)>{text.publish_title}</button>})}
                                     </details>
                                     <div class="form-actions">
@@ -516,7 +514,7 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) ->
                                         })}
                                         <button type="button" class="secondary" on:click=move |_| {
                                             if is_checkpoint {open(ModelDialog::Export);set_deploy_export.set(true);} else {navigate(deployment.clone(),Panel::Deploy);}
-                                        }>{move || if is_checkpoint {locale.get().pick("导出后部署","Export and deploy")} else {locale.get().pick("部署","Deploy")}}</button>
+                                        }>{move || if is_checkpoint {locale.get().pick("导出后部署","Export and deploy")} else {locale.get().pick("部署到机器人","Deploy to robot")}}</button>
                                         <button type="button" class="primary" on:click=move |_| navigate(simulation.clone(),Panel::Simulate)>{move || if is_checkpoint {locale.get().pick("Checkpoint 仿真","Checkpoint simulation")}else{locale.get().pick("仿真","Simulate")}}</button>
                                     </div>
                                 }.into_any()
@@ -531,13 +529,13 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) ->
 
             {move || match dialog.get() {
                 Some(which @ (ModelDialog::Rename|ModelDialog::Remove)) => selected.get().map(|record|view! {
-                    <div class="modal-backdrop"><div role="dialog" aria-modal="true" class="modal-panel model-dialog">
-                        <h2>{if which==ModelDialog::Rename {copy.get().rename} else {copy.get().delete}}</h2>
+                    <div class="modal-backdrop"><div role="dialog" aria-modal="true" class="modal-panel model-dialog model-record-dialog">
+                        <h2>{if which==ModelDialog::Rename {locale.get().pick("重命名模型记录","Rename model record")} else {locale.get().pick("删除模型","Delete model")}}</h2>
                         {if which==ModelDialog::Rename {view!{
-                            <input aria-label=move || copy.get().name prop:value=move || name_edit.get() on:input=move |ev|set_name_edit.set(event_target_value(&ev)) />
-                        }.into_any()} else {view!{<p>{record.name}</p><p>{record.source.unwrap_or(record.file)}</p>}.into_any()}}
+                            <label class="field"><span>{locale.get().pick("新模型名称","New model name")}</span><input aria-label=move || copy.get().name prop:value=move || name_edit.get() on:input=move |ev|set_name_edit.set(event_target_value(&ev)) /></label>
+                        }.into_any()} else {view!{<p>{locale.get().pick("模型：","Model: ")}{record.name}</p><p>{locale.get().pick("文件：","File: ")}{record.source.unwrap_or(record.file)}</p><p>{locale.get().pick("原始文件会保留。","The original file will be kept.")}</p>}.into_any()}}
                         <div class="form-actions"><button class="ghost" on:click=move |_|set_dialog.set(None)>{move || copy.get().cancel}</button>
-                            <button class="primary" on:click=move |event| if which==ModelDialog::Rename {rename(event)} else {delete(event)}>{if which==ModelDialog::Rename {copy.get().save} else {copy.get().delete}}</button>
+                            <button class="primary" on:click=move |event| if which==ModelDialog::Rename {rename(event)} else {delete(event)}>{if which==ModelDialog::Rename {locale.get().pick("保存名称","Save name")} else {locale.get().pick("确认删除","Confirm deletion")}}</button>
                         </div>
                         {move || error.get().map(|message|view!{<p role="alert">{message}</p>})}
                     </div></div>
