@@ -51,7 +51,17 @@ impl ModelState {
     /// Import a file the user picked. The path must be absolute: the shell's
     /// working directory is not the user's, and a relative path would name a
     /// file they did not choose.
+    #[cfg(test)]
     pub fn import(&self, path: &str) -> Result<ModelRecord> {
+        self.import_named(path, None, None)
+    }
+
+    pub fn import_named(
+        &self,
+        path: &str,
+        name: Option<&str>,
+        slot: Option<studio_core::domain::ModelSlot>,
+    ) -> Result<ModelRecord> {
         let path = path.trim();
         if path.is_empty() {
             return Err(request_error("a model path is required"));
@@ -60,7 +70,7 @@ impl ModelState {
         if !path.is_absolute() {
             return Err(request_error("a model path must be absolute"));
         }
-        self.library.import(&path)
+        self.library.import_named(&path, name, slot)
     }
 
     pub fn import_checkpoint(
@@ -74,6 +84,10 @@ impl ModelState {
             Some(checkpoint.source.clone()),
             Some(task),
         )
+    }
+
+    pub fn set_slot(&self, id: &str, slot: studio_core::domain::ModelSlot) -> Result<ModelRecord> {
+        self.library.set_slot(id, slot)
     }
 
     pub fn rename(&self, id: &str, name: &str) -> Result<ModelRecord> {

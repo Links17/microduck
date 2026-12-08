@@ -151,6 +151,10 @@ pub fn DeployPanel(
         });
     };
 
+    if let Some(model) = crate::panel::take_model() {
+        use_model(model.id);
+    }
+
     view! {
         <section class="panel">
             <div class="panel-head">

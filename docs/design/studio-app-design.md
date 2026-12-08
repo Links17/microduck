@@ -283,15 +283,19 @@ against the saved job and passes the task and source path to the library. SSH tr
 
 ## Models and deployment
 
-The library is one directory under the app's data directory: one JSON record per
-model and the stored file itself. Identity is the SHA256, so importing the same
-bytes twice returns the same record and the hash the UI shows is the hash of the
-file on disk. An ONNX import passes the static gate before it is accepted; a
-`.pt` checkpoint is stored without a contract, because a torch file cannot be
-checked in Rust and the truth arrives when it is exported.
+The model page opens import and export dialogs from its header. Import accepts a display name and an optional explicit simulation slot. Existing records without a slot retain task-based matching. The export dialog can discover the installed runtime’s tasks and browse checkpoints under a selected project’s logs/rsl_rl directory.
 
-A local export with an empty checkpoint path uses the selected checkpoint's
-stored library copy. An explicit path selects the input on the chosen target.
+The library keeps one JSON record per model. Manual imports register the canonical
+local file path. A repeated path leaves its record intact. Equal bytes at two
+paths can have different names and slots. Removing a linked record preserves
+the user's file. Existing managed records, training transfers and exports keep
+their content-addressed files. The SHA256 records the bytes observed at import.
+ONNX imports pass the policy gate. Checkpoints acquire a policy contract on export.
+
+A local export with an empty checkpoint field resolves the selected library record.
+An explicit path selects the input on the chosen target. With an installed project
+interpreter and the default launcher, Studio runs the local export script in that
+environment. Otherwise it uses the configured uv executable.
 
 The export dialog also accepts a W&B entity/project/run through the repository script’s `--wandb-run-path` argument. An optional absolute save path receives a copy of the verified ONNX.
 

@@ -2510,3 +2510,15 @@ button:focus-visible {
   border: 1px solid var(--border);
   border-radius: 8px;
 }
+
+.model-toolbar { display:flex; align-items:center; gap:10px }
+.model-toolbar h1 { margin:0 auto 0 0 }
+.model-columns { display:grid; grid-template-columns:minmax(220px, 25%) 1fr; gap:20px; flex:1; min-height:65vh }
+.model-detail { min-width:0; position:relative; padding:16px }
+.model-empty { height:100%; display:flex; flex-direction:column; justify-content:center; align-items:center; color:var(--muted) }
+.model-empty p { margin:6px 0 }
+.model-backdrop { backdrop-filter:blur(5px) }
+.model-dialog { max-width:550px; }
+.model-dialog form { display:grid; gap:12px }
+.model-dialog .card { border:0; background:transparent; padding:0 }
+.model-dialog .card-head { padding-right:30px }

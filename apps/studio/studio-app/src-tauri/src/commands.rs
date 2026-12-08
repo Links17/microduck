@@ -305,6 +305,37 @@ pub async fn robot_load_policy(
 }
 
 #[tauri::command]
+pub async fn model_checkpoint_candidates(
+    project: std::path::PathBuf,
+) -> Result<Vec<std::path::PathBuf>, CommandError> {
+    blocking(move || studio_runtime::training::project_checkpoints(&project)).await
+}
+
+#[tauri::command]
+pub async fn model_project_tasks(project: std::path::PathBuf) -> Result<Vec<String>, CommandError> {
+    blocking(move || studio_runtime::project_tasks(&project)).await
+}
+
+#[tauri::command]
+pub async fn model_choose_file(kind: studio_core::domain::ModelFileChoice) -> Option<String> {
+    use studio_core::domain::ModelFileChoice::*;
+    let dialog = rfd::AsyncFileDialog::new();
+    let file = match kind {
+        Import => {
+            dialog
+                .add_filter("Model", &["pt", "onnx"])
+                .pick_file()
+                .await
+        }
+        Checkpoint => dialog.add_filter("Checkpoint", &["pt"]).pick_file().await,
+        Motion => dialog.add_filter("Motion", &["npz"]).pick_file().await,
+        SaveOnnx => dialog.add_filter("ONNX", &["onnx"]).save_file().await,
+        Project => dialog.pick_folder().await,
+    };
+    file.map(|handle| handle.path().to_string_lossy().into_owned())
+}
+
+#[tauri::command]
 pub async fn models_list(
     state: State<'_, ModelState>,
     query: Option<String>,
@@ -317,9 +348,11 @@ pub async fn models_list(
 pub async fn model_import(
     state: State<'_, ModelState>,
     path: String,
+    name: Option<String>,
+    slot: Option<studio_core::domain::ModelSlot>,
 ) -> Result<ModelRecord, CommandError> {
     let state = state.inner().clone();
-    blocking(move || state.import(&path)).await
+    blocking(move || state.import_named(&path, name.as_deref(), slot)).await
 }
 
 #[tauri::command]
@@ -336,6 +369,16 @@ pub async fn training_import_checkpoint(
         models.import_checkpoint(&path, task)
     })
     .await
+}
+
+#[tauri::command]
+pub async fn model_set_slot(
+    state: State<'_, ModelState>,
+    id: String,
+    slot: studio_core::domain::ModelSlot,
+) -> Result<ModelRecord, CommandError> {
+    let state = state.inner().clone();
+    blocking(move || state.set_slot(&id, slot)).await
 }
 
 #[tauri::command]

@@ -57,6 +57,8 @@ fn panel_icon(panel: Panel) -> impl IntoView {
 #[component]
 pub fn App() -> impl IntoView {
     let (entered, set_entered) = signal(false);
+    let handoff = RwSignal::new(None::<api::ModelRecord>);
+    provide_context(handoff);
     let (panel, set_panel) = signal(Panel::Simulate);
     let (connect_open, set_connect_open) = signal(false);
     let (locale, set_locale) = signal(Locale::default());
@@ -275,7 +277,7 @@ pub fn App() -> impl IntoView {
                                     <TrainPanel locale=locale />
                                 }.into_any(),
                                 Panel::Models => view! {
-                                    <ModelsPanel locale=locale />
+                                    <ModelsPanel locale=locale set_panel=set_panel />
                                 }.into_any(),
                                 Panel::Deploy => view! {
                                     <DeployPanel session=session locale=locale />

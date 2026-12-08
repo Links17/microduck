@@ -24,41 +24,14 @@ use crate::api::{
 use crate::copy::{SimulateText, catalog};
 use crate::panel::Panel;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Slot {
-    Walking,
-    Standing,
-    SitStand,
-    GroundPick,
-    KickLeft,
-    KickRight,
+use studio_core::domain::ModelSlot as Slot;
+
+pub(crate) trait SlotText {
+    fn name(self, text: &SimulateText) -> &'static str;
+    fn hint(self, text: &SimulateText) -> &'static str;
 }
 
-impl Slot {
-    const ALL: [Self; 6] = [
-        Self::Walking,
-        Self::Standing,
-        Self::SitStand,
-        Self::GroundPick,
-        Self::KickLeft,
-        Self::KickRight,
-    ];
-
-    fn index(self) -> usize {
-        match self {
-            Self::Walking => 0,
-            Self::Standing => 1,
-            Self::SitStand => 2,
-            Self::GroundPick => 3,
-            Self::KickLeft => 4,
-            Self::KickRight => 5,
-        }
-    }
-
-    fn basic(self) -> bool {
-        matches!(self, Self::Walking | Self::Standing)
-    }
-
+impl SlotText for Slot {
     fn name(self, text: &SimulateText) -> &'static str {
         match self {
             Self::Walking => text.slot_walking,
@@ -78,22 +51,6 @@ impl Slot {
             Self::GroundPick => text.slot_ground_pick_hint,
             Self::KickLeft => text.slot_kick_left_hint,
             Self::KickRight => text.slot_kick_right_hint,
-        }
-    }
-
-    fn matches(self, task: &str) -> bool {
-        let task = task.to_ascii_lowercase();
-        match self {
-            Self::Walking => task.contains("walk") || task.contains("velocity"),
-            Self::Standing => task.contains("stand") && !task.contains("sit"),
-            Self::SitStand => task.contains("sit"),
-            Self::GroundPick => task.contains("pick"),
-            Self::KickLeft => {
-                (task.contains("kick") || task.contains("ball")) && task.contains("left")
-            }
-            Self::KickRight => {
-                (task.contains("kick") || task.contains("ball")) && task.contains("right")
-            }
         }
     }
 }
@@ -130,7 +87,10 @@ fn candidates(models: &[ModelRecord], slot: Slot) -> Vec<ModelRecord> {
         .iter()
         .filter(|model| {
             model.kind == ModelKind::Onnx
-                && model.task.as_deref().is_some_and(|task| slot.matches(task))
+                && model.slot.map_or_else(
+                    || model.task.as_deref().is_some_and(|task| slot.matches(task)),
+                    |assigned| assigned == slot,
+                )
         })
         .cloned()
         .collect()
@@ -443,11 +403,13 @@ async fn prepare_request(
 async fn prepare_checkpoint(
     id: String,
     options: LaunchOptions,
+    task: Option<String>,
 ) -> std::result::Result<ViewerRequest, String> {
-    let Some(model) = resolve(vec![id]).await?.into_iter().next() else {
+    let Some(mut model) = resolve(vec![id]).await?.into_iter().next() else {
         return Err("the model library returned no record".to_owned());
     };
     let mut slots = ViewerSlots::default();
+    model.task = model.task.or(task);
     slots.set(index_for_task(model.task.as_deref()), slot_of(model));
     Ok(build_request(slots, options))
 }
@@ -481,6 +443,27 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
     let (onnx, set_onnx) = signal(vec![Option::<String>::None; 6]);
     let (official, set_official) = signal(vec![Option::<String>::None; 6]);
     let (checkpoint, set_checkpoint) = signal(Option::<String>::None);
+    let initial = crate::panel::take_model();
+    let initial_task = StoredValue::new(
+        initial
+            .as_ref()
+            .and_then(|m| m.task.clone().map(|task| (m.id.clone(), task))),
+    );
+    if let Some(model) = initial {
+        match model.kind {
+            ModelKind::Checkpoint => {
+                set_mode.set(Mode::Checkpoint);
+                set_checkpoint.set(Some(model.id));
+            }
+            ModelKind::Onnx => {
+                let index = model
+                    .slot
+                    .map(Slot::index)
+                    .unwrap_or_else(|| index_for_task(model.task.as_deref()));
+                set_onnx.update(|slots| slots[index] = Some(model.id));
+            }
+        }
+    }
     let (menu, set_menu) = signal(Option::<usize>::None);
     let (checkpoint_menu, set_checkpoint_menu) = signal(false);
     let (advanced, set_advanced) = signal(false);
@@ -757,7 +740,13 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
         set_error.set(None);
         spawn_local(async move {
             let prepared = match checkpoint_id {
-                Some(id) => prepare_checkpoint(id, options).await,
+                Some(id) => {
+                    let task = initial_task
+                        .get_value()
+                        .filter(|(key, _)| key == &id)
+                        .map(|(_, task)| task);
+                    prepare_checkpoint(id, options, task).await
+                }
                 None => prepare_request(picked, official, options).await,
             };
             match prepared {
@@ -858,7 +847,13 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
         };
         spawn_local(async move {
             let prepared = match checkpoint_id {
-                Some(id) => prepare_checkpoint(id, options).await,
+                Some(id) => {
+                    let task = initial_task
+                        .get_value()
+                        .filter(|(key, _)| key == &id)
+                        .map(|(_, task)| task);
+                    prepare_checkpoint(id, options, task).await
+                }
                 None => prepare_request(picked, official, options).await,
             };
             match prepared {

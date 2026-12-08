@@ -21,5 +21,5 @@ pub use store::{Store, Stored, Upload};
 pub use supervisor::{LaunchSpec, Status, Supervisor, SupervisorConfig};
 pub use training::{
     CurvePoint, TrainingJob, TrainingProgress, TrainingResume, TrainingSpec, TrainingTarget,
-    list_checkpoints, list_tasks, parse_curve, parse_progress, parse_task_table,
+    list_checkpoints, list_tasks, parse_curve, parse_progress, parse_task_table, project_tasks,
 };

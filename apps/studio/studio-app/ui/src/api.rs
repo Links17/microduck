@@ -313,11 +313,13 @@ pub enum TrainingTarget {
     Ssh { host: String, root: String },
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct TrainingResume {
-    pub run: String,
-    pub checkpoint: String,
+#[serde(untagged)]
+pub enum TrainingResume {
+    Run { run: String, checkpoint: String },
+    File { path: String },
+    Upload { local_file: String },
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -522,6 +524,8 @@ pub struct ModelContract {
 pub struct ModelRecord {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub slot: Option<studio_core::domain::ModelSlot>,
     pub file: String,
     pub kind: ModelKind,
     pub bytes: u64,
@@ -573,6 +577,8 @@ struct ModelsListArgs {
 #[derive(Serialize)]
 struct ModelPathArgs {
     path: String,
+    name: Option<String>,
+    slot: Option<studio_core::domain::ModelSlot>,
 }
 
 #[derive(Serialize)]
@@ -627,8 +633,45 @@ pub async fn training_import_checkpoint(
     invoke("training_import_checkpoint", Args { id, iteration }).await
 }
 
-pub async fn model_import(path: String) -> Result<ModelRecord, UiError> {
-    invoke("model_import", ModelPathArgs { path }).await
+#[derive(Serialize)]
+struct ProjectArgs {
+    project: String,
+}
+pub async fn model_checkpoint_candidates(project: String) -> Result<Vec<String>, UiError> {
+    invoke("model_checkpoint_candidates", ProjectArgs { project }).await
+}
+pub async fn model_project_tasks(project: String) -> Result<Vec<String>, UiError> {
+    invoke("model_project_tasks", ProjectArgs { project }).await
+}
+
+pub async fn model_choose_file(
+    kind: studio_core::domain::ModelFileChoice,
+) -> Result<Option<String>, UiError> {
+    #[derive(Serialize)]
+    struct Args {
+        kind: studio_core::domain::ModelFileChoice,
+    }
+    invoke("model_choose_file", Args { kind }).await
+}
+
+pub async fn model_import(
+    path: String,
+    name: Option<String>,
+    slot: Option<studio_core::domain::ModelSlot>,
+) -> Result<ModelRecord, UiError> {
+    invoke("model_import", ModelPathArgs { path, name, slot }).await
+}
+
+pub async fn model_set_slot(
+    id: String,
+    slot: studio_core::domain::ModelSlot,
+) -> Result<ModelRecord, UiError> {
+    #[derive(Serialize)]
+    struct Args {
+        id: String,
+        slot: studio_core::domain::ModelSlot,
+    }
+    invoke("model_set_slot", Args { id, slot }).await
 }
 
 pub async fn model_rename(id: String, name: String) -> Result<ModelRecord, UiError> {

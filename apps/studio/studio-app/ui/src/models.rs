@@ -15,7 +15,9 @@ use crate::api::{
 };
 use crate::copy::{ModelsText, catalog};
 use crate::panel::Panel;
+use crate::viewer::SlotText;
 use crate::widgets::facts;
+use studio_core::domain::{ModelFileChoice, ModelSlot};
 
 fn blank(value: String) -> Option<String> {
     let value = value.trim().to_owned();
@@ -55,8 +57,16 @@ fn contract_label(record: &ModelRecord) -> String {
     }
 }
 
-fn short_hash(hash: &str) -> String {
-    hash.chars().take(12).collect()
+fn registered_at(millis: u64) -> String {
+    let date = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(millis as f64));
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}",
+        date.get_full_year(),
+        date.get_month() + 1,
+        date.get_date(),
+        date.get_hours(),
+        date.get_minutes()
+    )
 }
 
 fn matches_query(record: &ModelRecord, query: &str) -> bool {
@@ -92,17 +102,28 @@ fn target_of(remote: bool, uv: &str, root: &str, host: &str) -> TrainingTarget {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum ModelDialog {
+    Import,
+    Export,
+    Publish,
+    Rename,
+    Remove,
+}
+
 #[component]
-pub fn ModelsPanel(locale: ReadSignal<Locale>) -> impl IntoView {
+pub fn ModelsPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> impl IntoView {
     let copy = Memo::new(move |_| catalog(locale.get()).models);
     let sheet = Memo::new(move |_| catalog(locale.get()).panels[Panel::Models.index()]);
 
+    let (dialog, set_dialog) = signal(None::<ModelDialog>);
     let (records, set_records) = signal(Vec::<ModelRecord>::new());
     let (query, set_query) = signal(String::new());
+    let (import_name, set_import_name) = signal(String::new());
+    let (slot, set_slot) = signal(None::<ModelSlot>);
     let (import_path, set_import_path) = signal(String::new());
     let (selected, set_selected) = signal(Option::<ModelRecord>::None);
     let (name_edit, set_name_edit) = signal(String::new());
-    let (armed, set_armed) = signal(false);
 
     let (remote, set_remote) = signal(false);
     let (root, set_root) = signal(String::new());
@@ -125,6 +146,54 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>) -> impl IntoView {
     let (busy, set_busy) = signal(false);
     let (error, set_error) = signal(Option::<String>::None);
 
+    let (tasks, set_tasks) = signal(Vec::<String>::new());
+    let (candidates, set_candidates) = signal(None::<Vec<String>>);
+    let load_project = move |project: String| {
+        set_root.set(project.clone());
+        set_tasks.set(Vec::new());
+        set_candidates.set(None);
+        spawn_local(async move {
+            if let Ok(list) = api::model_project_tasks(project.clone()).await
+                && root.get_untracked() == project
+            {
+                if task.get_untracked().is_empty()
+                    && let Some(first) = list.first()
+                {
+                    set_task.set(first.clone());
+                }
+                set_tasks.set(list);
+            }
+        });
+    };
+    spawn_local(async move {
+        if let Ok(defaults) = api::viewer_defaults().await
+            && let Some(project) = defaults.project
+            && root.get_untracked().is_empty()
+        {
+            load_project(project);
+        }
+    });
+    let browse = move |kind, field: WriteSignal<String>| {
+        spawn_local(async move {
+            match api::model_choose_file(kind).await {
+                Ok(Some(path)) if matches!(kind, ModelFileChoice::Project) => load_project(path),
+                Ok(Some(path)) => field.set(path),
+                Ok(None) => (),
+                Err(e) => set_error.set(Some(e.coded())),
+            }
+        })
+    };
+    let handoff = expect_context::<RwSignal<Option<ModelRecord>>>();
+    let navigate = move |model, destination| {
+        handoff.set(Some(model));
+        set_panel.set(destination);
+    };
+    let (deploy_export, set_deploy_export) = signal(false);
+    let open = move |which| {
+        set_error.set(None);
+        set_deploy_export.set(false);
+        set_dialog.set(Some(which));
+    };
     let refresh = move || {
         spawn_local(async move {
             match api::models_list(None).await {
@@ -137,8 +206,20 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>) -> impl IntoView {
 
     let choose = move |record: ModelRecord| {
         set_name_edit.set(record.name.clone());
-        set_armed.set(false);
-        set_task.set(record.task.clone().unwrap_or_default());
+        let inferred = record.slot.and_then(|slot| {
+            tasks
+                .get_untracked()
+                .into_iter()
+                .find(|task| slot.matches(task))
+        });
+        if let Some(id) = record
+            .task
+            .clone()
+            .or(inferred)
+            .or_else(|| tasks.get_untracked().first().cloned())
+        {
+            set_task.set(id);
+        }
         set_checkpoint.set(String::new());
         set_selected.set(Some(record));
     };
@@ -150,14 +231,19 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>) -> impl IntoView {
         set_error.set(None);
         set_busy.set(true);
         let path = import_path.get();
+        let label = blank(import_name.get());
+        let picked_slot = slot.get();
         spawn_local(async move {
-            match api::model_import(path).await {
+            match api::model_import(path, label, picked_slot).await {
                 Ok(record) => {
                     set_import_path.set(String::new());
+                    set_import_name.set(String::new());
+                    set_slot.set(None);
                     if let Ok(list) = api::models_list(None).await {
                         set_records.set(list);
                     }
                     choose(record);
+                    set_dialog.set(None);
                 }
                 Err(failure) => set_error.set(Some(failure.coded())),
             }
@@ -175,6 +261,7 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>) -> impl IntoView {
             match api::model_rename(record.id.clone(), name).await {
                 Ok(updated) => {
                     set_selected.set(Some(updated));
+                    set_dialog.set(None);
                     refresh();
                 }
                 Err(failure) => set_error.set(Some(failure.coded())),
@@ -186,16 +273,12 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>) -> impl IntoView {
         let Some(record) = selected.get() else {
             return;
         };
-        if !armed.get() {
-            set_armed.set(true);
-            return;
-        }
-        set_armed.set(false);
         set_error.set(None);
         spawn_local(async move {
             match api::model_delete(record.id.clone()).await {
                 Ok(()) => {
                     set_selected.set(None);
+                    set_dialog.set(None);
                     refresh();
                 }
                 Err(failure) => set_error.set(Some(failure.coded())),
@@ -240,7 +323,12 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>) -> impl IntoView {
                     if let Ok(list) = api::models_list(None).await {
                         set_records.set(list);
                     }
-                    choose(record);
+                    if deploy_export.get_untracked() {
+                        navigate(record, Panel::Deploy);
+                    } else {
+                        choose(record);
+                    }
+                    set_dialog.set(None);
                 }
                 Err(failure) => set_error.set(Some(failure.coded())),
             }
@@ -274,6 +362,7 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>) -> impl IntoView {
             match api::model_publish(request).await {
                 Ok(updated) => {
                     set_selected.set(Some(updated));
+                    set_dialog.set(None);
                     refresh();
                 }
                 Err(failure) => set_error.set(Some(failure.coded())),
@@ -283,324 +372,419 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>) -> impl IntoView {
     };
 
     view! {
-        <section class="panel">
-            <div class="panel-head">
-                <span class="kicker">{Panel::Models.number()}</span>
-                <h1>{move || sheet.get().title}</h1>
-                <p class="summary">{move || sheet.get().summary}</p>
-            </div>
+            <section class="panel">
+                <div class="model-toolbar">
+                    <h1>{move || sheet.get().name}</h1>
+                    <button class="secondary" on:click=move |_| open(ModelDialog::Export)>{move || copy.get().export_title}</button>
+                    <button class="primary" on:click=move |_| open(ModelDialog::Import)>{move || copy.get().import_title}</button>
+                </div>
+                <div class="model-columns">
+                    <div class="card connect-form">
+                        <label class="field">
 
-            <div class="connect-grid">
-                <div class="card connect-form">
-                    <div class="card-head">
-                        <h2>{move || copy.get().library}</h2>
-                        <button type="button" class="ghost" on:click=move |_| refresh()>
-                            {move || copy.get().refresh}
-                        </button>
+                            <input
+                                type="text"
+                                prop:value=move || query.get()
+                                aria-label=move || copy.get().search placeholder=move || locale.get().pick("搜索模型","Search models")
+                                on:input=move |event| set_query.set(event_target_value(&event))
+                            />
+                        </label>
+
+                        {move || {
+                            let text = copy.get();
+                            let needle = query.get();
+                            let visible: Vec<ModelRecord> = records
+                                .get()
+                                .into_iter()
+                                .filter(|record| matches_query(record, &needle))
+                                .collect();
+                            if visible.is_empty() {
+                                let message = if records.get().is_empty() { locale.get().pick("暂无模型","No models") } else { text.no_results };
+                                return view! { <p class="note">{message}</p> }.into_any();
+                            }
+                            view! {
+                                <div class="model-list">
+                                    {visible
+                                        .into_iter()
+                                        .map(|record| {
+                                            let current = record.clone();
+                                            let active = move || selected.get().is_some_and(|picked| picked.id == current.id);
+                                            view! {
+                                                <button
+                                                    type="button"
+                                                    class="model-row"
+                                                    class:active=active
+                                                    on:click=move |_| choose(record.clone())
+                                                >
+                                                    <span class="model-name">{record.name.clone()}</span>
+                                                    <span class="model-meta">
+                                                        {kind_label(record.kind, &text)}
+                                                        " · "
+                                                        {contract_label(&record)}
+                                                    </span>
+                                                    <span class="model-hash">{registered_at(record.imported_at)}</span>
+                                                </button>
+                                            }
+                                        })
+                                        .collect_view()}
+                                </div>
+                            }.into_any()
+                        }}
+
+                        {move || error.get().map(|message| view! {
+                            <p class="error-banner" role="alert">{message}</p>
+                        })}
                     </div>
-                    <form on:submit=move |event: leptos::ev::SubmitEvent| {
+
+                    <aside class="model-detail">
+
+                        {move || match selected.get() {
+                            Some(record) => {
+                                let text = copy.get();
+                                let is_checkpoint=record.kind==ModelKind::Checkpoint;
+                                let mut simulation=record.clone();
+                                if simulation.task.is_none() {simulation.task=blank(task.get());}let deployment=record.clone();let training=record.clone();
+                                let path=record.source.clone().unwrap_or_else(||record.file.clone());
+                                let filename=path.rsplit('/').next().unwrap_or(&record.file).to_string();
+                                let info=vec![
+                                    (text.kind, if is_checkpoint {"PT"} else {"ONNX"}.to_owned()),
+                                    (text.origin,origin_label(record.origin,&text).to_owned()),
+                                    (text.path,filename),
+                                ];
+                                let details=vec![
+                                    (text.contract, contract_label(&record)),
+                                    (text.bytes, size(record.bytes)),
+                                    (text.task, record.task.clone().unwrap_or_else(|| "—".to_owned())),
+                                    (text.sha256, record.sha256.clone()),
+                                ];
+                                let id=record.id.clone();
+                                view! {
+                                    <h2>{record.name.clone()}</h2>{facts(info)}
+                                    {(!is_checkpoint).then(|| {
+                                        let id=record.id.clone();let assignment=record.slot;
+                                        view!{<label class="field"><span>{move || locale.get().pick("模型槽位","Model slot")}</span>
+                                            <select on:change=move |ev| {
+                                                let index=event_target_value(&ev).parse::<usize>().ok();
+                                                let Some(slot)=index.and_then(|i|ModelSlot::ALL.get(i).copied()) else{return;};
+                                                let id=id.clone();
+                                                spawn_local(async move {match api::model_set_slot(id.clone(),slot).await {
+                                                    Ok(updated)=>{ if selected.get_untracked().is_some_and(|m|m.id==id){choose(updated);}refresh();},
+                                                    Err(e)=>set_error.set(Some(e.coded())),
+                                                }});
+                                            }>
+                                                {assignment.is_none().then(||view!{<option value="" selected disabled>{move || locale.get().pick("未分类，请指定槽位","Unclassified — choose a slot")}</option>})}
+                                                {ModelSlot::ALL.into_iter().map(|s|view!{<option value=s.index().to_string() selected=assignment==Some(s)>{move ||s.name(&catalog(locale.get()).simulate)}</option>}).collect_view()}
+                                            </select>
+                                        </label>}
+                                    })}
+                                    <details><summary>{move || locale.get().pick("文件详情","File details")}</summary><p>{path}</p><p>{registered_at(record.imported_at)}</p>
+                                        <button class="ghost" on:click=move |_| {
+                                            let id=id.clone();
+                                            spawn_local(async move {
+                                                match api::model_path(id).await {
+                                                    Ok(path) => if let Some(window)=web_sys::window() && wasm_bindgen_futures::JsFuture::from(window.navigator().clipboard().write_text(&path)).await.is_err() {set_error.set(Some(locale.get().pick("未能复制路径","Could not copy path").to_owned()));},
+                                                    Err(e)=>set_error.set(Some(e.coded())),
+                                                }
+                                            });
+                                        }>{move || locale.get().pick("复制路径","Copy path")}</button>
+                                        {facts(details)}
+                                        {(!is_checkpoint).then(||view!{<button class="secondary" on:click=move |_| open(ModelDialog::Publish)>{text.publish_title}</button>})}
+                                    </details>
+                                    <div class="form-actions">
+                                        <button type="button" class="ghost" on:click=move |_| open(ModelDialog::Rename)>{text.rename}</button>
+                                        <button type="button" class="ghost" on:click=move |_| open(ModelDialog::Remove)>{move || locale.get().pick("移除记录","Remove record")}</button>
+                                        {is_checkpoint.then(|| view!{
+                                            <button type="button" class="secondary" on:click=move |_| navigate(training.clone(),Panel::Train)>{move || locale.get().pick("继续训练","Continue training")}</button>
+                                            <button type="button" class="secondary" on:click=move |_| open(ModelDialog::Export)>{text.export_title}</button>
+                                        })}
+                                        <button type="button" class="secondary" on:click=move |_| {
+                                            if is_checkpoint {open(ModelDialog::Export);set_deploy_export.set(true);} else {navigate(deployment.clone(),Panel::Deploy);}
+                                        }>{move || if is_checkpoint {locale.get().pick("导出后部署","Export and deploy")} else {locale.get().pick("部署","Deploy")}}</button>
+                                        <button type="button" class="primary" on:click=move |_| navigate(simulation.clone(),Panel::Simulate)>{move || if is_checkpoint {locale.get().pick("Checkpoint 仿真","Checkpoint simulation")}else{locale.get().pick("仿真","Simulate")}}</button>
+                                    </div>
+                                }.into_any()
+                            }
+                            None => view! {
+                                <div class="model-empty"><strong>{move || locale.get().pick("暂无模型","No models")}</strong><p>{move || locale.get().pick("导入检查点或 ONNX 模型。","Import a checkpoint or an ONNX model.")}</p></div>
+                            }.into_any(),
+                        }}
+                    </aside>
+                </div>
+
+
+            {move || match dialog.get() {
+                Some(which @ (ModelDialog::Rename|ModelDialog::Remove)) => selected.get().map(|record|view! {
+                    <div class="modal-backdrop"><div role="dialog" aria-modal="true" class="modal-panel model-dialog">
+                        <h2>{if which==ModelDialog::Rename {copy.get().rename} else {copy.get().delete}}</h2>
+                        {if which==ModelDialog::Rename {view!{
+                            <input aria-label=move || copy.get().name prop:value=move || name_edit.get() on:input=move |ev|set_name_edit.set(event_target_value(&ev)) />
+                        }.into_any()} else {view!{<p>{record.name}</p><p>{record.source.unwrap_or(record.file)}</p>}.into_any()}}
+                        <div class="form-actions"><button class="ghost" on:click=move |_|set_dialog.set(None)>{move || copy.get().cancel}</button>
+                            <button class="primary" on:click=move |event| if which==ModelDialog::Rename {rename(event)} else {delete(event)}>{if which==ModelDialog::Rename {copy.get().save} else {copy.get().delete}}</button>
+                        </div>
+                        {move || error.get().map(|message|view!{<p role="alert">{message}</p>})}
+                    </div></div>
+                }),
+                _=>None,
+            }}
+                {move || (dialog.get()==Some(ModelDialog::Import)).then(|| view! {
+                    <div class="modal-backdrop model-backdrop"><div role="dialog" aria-modal="true" aria-label=move || copy.get().import_title class="modal-panel model-dialog">
+                        <button type="button" class="modal-close" aria-label=move || copy.get().cancel on:click=move |_| set_dialog.set(None)>"×"</button>
+                        <h2>{move || copy.get().import_title}</h2>
+                        <form on:submit=move |event: leptos::ev::SubmitEvent| {
+                            event.prevent_default();
+                            import(());
+                        }>
+                            <label class="field"><span>{move || copy.get().name}</span>
+                                <input prop:value=move || import_name.get() placeholder=move || locale.get().pick("留空使用文件名", "Leave blank to use the filename") on:input=move |ev| set_import_name.set(event_target_value(&ev)) />
+                            </label>
+                            <label class="field"><span>{move || locale.get().pick("模型槽位", "Model slot")}</span>
+                                <select prop:value=move || slot.get().map(|s| s.index().to_string()).unwrap_or_default() on:change=move |ev| set_slot.set(event_target_value(&ev).parse::<usize>().ok().and_then(|i| ModelSlot::ALL.get(i).copied()))>
+                                    <option value="">{move || locale.get().pick("自动识别", "Auto-detect")}</option>
+                                    {ModelSlot::ALL.into_iter().map(|s| view! { <option value=s.index().to_string()>{move || s.name(&catalog(locale.get()).simulate)}</option> }).collect_view()}
+                                </select>
+                            </label>
+                            <div class="field-row">
+                                <label class="field">
+                                    <span>{move || copy.get().path}</span>
+                                    <input
+                                        type="text"
+                                        prop:value=move || import_path.get()
+                                        placeholder=move || copy.get().path_hint
+                                        on:input=move |event| set_import_path.set(event_target_value(&event))
+                                    />
+                                </label>
+                                <button type="button" class="ghost" on:click=move |_| browse(ModelFileChoice::Import,set_import_path)>{move || locale.get().pick("浏览","Browse")}</button>
+                            </div>
+                            <button type="button" class="ghost" on:click=move |_| {
+                                let path = import_path.get();
+                                if let Some(w) = web_sys::window() { spawn_local(async move {
+                                    if wasm_bindgen_futures::JsFuture::from(w.navigator().clipboard().write_text(&path)).await.is_err() {
+                                        set_error.set(Some(locale.get().pick("未能复制路径","Could not copy path").to_owned()));
+                                    }
+                                }); }
+                            }>{move || locale.get().pick("复制输入路径","Copy input path")}</button>
+                            <div class="form-actions"><button type="button" class="ghost" on:click=move |_| set_dialog.set(None)>{move || copy.get().cancel}</button>
+                                <button type="submit" class="primary" disabled=move || busy.get()>
+                                    {move || if busy.get() { copy.get().importing } else { copy.get().import }}
+                                </button>                        </div>
+                        </form>{move || error.get().map(|message| view! { <p role="alert" class="error-banner">{message}</p> })}
+                    </div></div>
+                })}
+                {move || (dialog.get()==Some(ModelDialog::Export)).then(|| view! {
+                    <div class="modal-backdrop model-backdrop"><div role="dialog" aria-modal="true" aria-label=move || copy.get().export_title class="modal-panel model-dialog">
+                        <button type="button" class="modal-close" aria-label=move || copy.get().cancel on:click=move |_| set_dialog.set(None)>"×"</button>
+                    <form class="card connect-form" on:submit=move |event: leptos::ev::SubmitEvent| {
                         event.prevent_default();
-                        import(());
+                        export(());
                     }>
-                        <div class="field-row">
+                        <div class="card-head">
+                            <h2>{move || copy.get().export_title}</h2>
+                        </div>
+                        <div class="fields train-fields">
                             <label class="field">
-                                <span>{move || copy.get().path}</span>
+                                <span>{move || copy.get().checkpoint}</span>
                                 <input
                                     type="text"
-                                    prop:value=move || import_path.get()
-                                    placeholder=move || copy.get().path_hint
-                                    on:input=move |event| set_import_path.set(event_target_value(&event))
+                                    prop:value=move || checkpoint.get()
+                                    placeholder=move || copy.get().checkpoint_hint
+                                    on:input=move |event| set_checkpoint.set(event_target_value(&event))
                                 />
+                            <button type="button" class="ghost" disabled=move || remote.get() on:click=move |_| browse(ModelFileChoice::Checkpoint,set_checkpoint)>{move || locale.get().pick("浏览","Browse")}</button>
                             </label>
-                            <button type="submit" class="primary" disabled=move || busy.get()>
-                                {move || if busy.get() { copy.get().importing } else { copy.get().import }}
+                            <label class="field"><span>{move || copy.get().task}</span>
+                                {move || if tasks.get().is_empty() || remote.get() {
+                                    view! { <input prop:value=move || task.get() on:input=move |ev| set_task.set(event_target_value(&ev)) /> }.into_any()
+                                } else {
+                                    let mut options=tasks.get();
+                                    let current=task.get_untracked();
+                                    if !current.is_empty() && !options.contains(&current) {options.insert(0,current);}
+                                    view! { <select on:change=move |ev| set_task.set(event_target_value(&ev))>
+                                        {options.into_iter().map(|id| {
+                                            let value=id.clone();
+                                            let label = ModelSlot::ALL.into_iter().find(|slot| slot.matches(&id)).map(|slot|slot.name(&catalog(locale.get()).simulate).to_owned()).unwrap_or_else(||id.clone());
+                                            view!{<option value=id selected=move || task.get()==value>{label}</option>}
+                                        }).collect_view()}
+                                    </select> }.into_any()
+                                }}
+                            </label>
+                            <details><summary>{move || locale.get().pick("任务详情","Task details")}</summary><p>{move || task.get()}</p></details>
+                            <label class="field"><span>{move || locale.get().pick("保存位置", "Save location")}</span>
+                                <input type="text" placeholder="/path/to/policy.onnx" prop:value=move || output.get() on:input=move |ev| set_output.set(event_target_value(&ev)) />
+                            <button type="button" class="ghost" on:click=move |_| browse(ModelFileChoice::SaveOnnx,set_output)>{move || locale.get().pick("浏览","Browse")}</button>
+                            </label>
+                            <details><summary>{move || locale.get().pick("高级选项", "Advanced options")}</summary>
+                            <div class="chips">
+                                <button
+                                    type="button"
+                                    class="chip"
+                                    class:active=move || !remote.get()
+                                    on:click=move |_| set_remote.set(false)
+                                >
+                                    {move || copy.get().local}
+                                </button>
+                                <button
+                                    type="button"
+                                    class="chip"
+                                    class:active=move || remote.get()
+                                    on:click=move |_| set_remote.set(true)
+                                >
+                                    {move || copy.get().ssh}
+                                </button>
+                            </div>
+                            <label class="field">
+                                <span>{move || copy.get().root}</span>
+                                <input
+                                    type="text"
+                                    prop:value=move || root.get()
+                                    placeholder=move || copy.get().root_hint
+                                    on:change=move |event| load_project(event_target_value(&event))
+                                />
+                            <button type="button" class="ghost" disabled=move || remote.get() on:click=move |_| browse(ModelFileChoice::Project,set_root)>{move || locale.get().pick("浏览","Browse")}</button>
+                            </label>
+                            {move || remote.get().then(|| view! {
+                                <label class="field">
+                                    <span>{move || copy.get().host}</span>
+                                    <input
+                                        type="text"
+                                        prop:value=move || host.get()
+                                        placeholder=move || copy.get().host_hint
+                                        on:input=move |event| set_host.set(event_target_value(&event))
+                                    />
+                                </label>
+                            })}
+                            {move || (!remote.get()).then(|| view! {
+                                <label class="field">
+                                    <span>{move || copy.get().uv}</span>
+                                    <input
+                                        type="text"
+                                        prop:value=move || uv.get()
+                                        placeholder=move || copy.get().uv_hint
+                                        on:input=move |event| set_uv.set(event_target_value(&event))
+                                    />
+                                </label>
+                            })}
+                            <button type="button" class="secondary" disabled=move || remote.get() on:click=move |_| {
+                                let project = root.get();
+                                spawn_local(async move {
+                                    let result=api::model_checkpoint_candidates(project.clone()).await;
+                                    if project != root.get_untracked() {return;}
+                                    match result {Ok(files)=>set_candidates.set(Some(files)),Err(e)=>set_error.set(Some(e.coded()))}
+                                });
+                            }>{move || locale.get().pick("浏览本地 checkpoint 候选","Browse local checkpoints")}</button>
+                            {move || candidates.get().map(|files| {
+                                if files.is_empty() { return view! {<p>{move || locale.get().pick("暂无检查点","No checkpoints")}</p>}.into_any(); }
+                                view!{ <ul>{files.into_iter().map(|file|{
+                                    let path=file.clone();
+                                    view!{<li><button type="button" class="ghost" on:click=move |_| {set_checkpoint.set(path.clone()); set_candidates.set(None);}>{file}</button></li>}
+                                }).collect_view()}</ul> }.into_any()
+                            })}
+                            <label class="field"><span>{move || locale.get().pick("或 W&B 运行路径", "Or W&B run path")}</span>
+                                <input type="text" placeholder="entity/project/run_id" prop:value=move || wandb.get() on:input=move |ev| set_wandb.set(event_target_value(&ev)) />
+                            </label>
+                            <label class="field">
+                                <span>{move || copy.get().motion_file}</span>
+                                <input
+                                    type="text"
+                                    prop:value=move || motion_file.get()
+                                    placeholder=move || copy.get().motion_file_hint
+                                    on:input=move |event| set_motion_file.set(event_target_value(&event))
+                                />
+                            <button type="button" class="ghost" disabled=move || remote.get() on:click=move |_| browse(ModelFileChoice::Motion,set_motion_file)>{move || locale.get().pick("浏览","Browse")}</button>
+                            </label>
+                            </details>
+                        </div>
+                        <div class="form-actions"><button type="button" class="ghost" on:click=move |_| set_dialog.set(None)>{move || copy.get().cancel}</button>
+                            <button
+                                type="submit"
+                                class="primary"
+                                disabled=move || exporting.get()
+                            >
+                                {move || if exporting.get() { copy.get().exporting } else { copy.get().export }}
                             </button>
                         </div>
                     </form>
-                    <label class="field">
-                        <span>{move || copy.get().search}</span>
-                        <input
-                            type="text"
-                            prop:value=move || query.get()
-                            placeholder=move || copy.get().search_hint
-                            on:input=move |event| set_query.set(event_target_value(&event))
-                        />
-                    </label>
 
-                    {move || {
-                        let text = copy.get();
-                        let needle = query.get();
-                        let visible: Vec<ModelRecord> = records
-                            .get()
-                            .into_iter()
-                            .filter(|record| matches_query(record, &needle))
-                            .collect();
-                        if visible.is_empty() {
-                            let message = if records.get().is_empty() { text.empty } else { text.no_results };
-                            return view! { <p class="note">{message}</p> }.into_any();
-                        }
-                        view! {
-                            <div class="model-list">
-                                {visible
-                                    .into_iter()
-                                    .map(|record| {
-                                        let current = record.clone();
-                                        let active = move || selected.get().is_some_and(|picked| picked.id == current.id);
-                                        view! {
-                                            <button
-                                                type="button"
-                                                class="model-row"
-                                                class:active=active
-                                                on:click=move |_| choose(record.clone())
-                                            >
-                                                <span class="model-name">{record.name.clone()}</span>
-                                                <span class="model-meta">
-                                                    {kind_label(record.kind, &text)}
-                                                    " · "
-                                                    {contract_label(&record)}
-                                                </span>
-                                                <span class="model-hash">{short_hash(&record.sha256)}</span>
-                                            </button>
-                                        }
-                                    })
-                                    .collect_view()}
-                            </div>
-                        }.into_any()
-                    }}
-
-                    {move || error.get().map(|message| view! {
-                        <p class="error-banner" role="alert">{message}</p>
-                    })}
-                </div>
-
-                <aside class="card session-card">
-                    <div class="card-head">
-                        <h2>{move || copy.get().details}</h2>
-                    </div>
-                    {move || match selected.get() {
-                        Some(record) => {
-                            let text = copy.get();
-                            let fields = vec![
-                                (text.name, record.name.clone()),
-                                (text.kind, kind_label(record.kind, &text).to_owned()),
-                                (text.contract, contract_label(&record)),
-                                (text.bytes, size(record.bytes)),
-                                (text.origin, origin_label(record.origin, &text).to_owned()),
-                                (text.task, record.task.clone().unwrap_or_else(|| "—".to_owned())),
-                                (text.sha256, record.sha256.clone()),
-                                (text.published, record.published.clone().unwrap_or_else(|| "—".to_owned())),
-                            ];
-                            view! {
-                                {facts(fields)}
-                                <div class="field-row">
-                                    <label class="field">
-                                        <span>{text.name}</span>
-                                        <input
-                                            type="text"
-                                            prop:value=move || name_edit.get()
-                                            on:input=move |event| set_name_edit.set(event_target_value(&event))
-                                        />
-                                    </label>
-                                    <button type="button" class="ghost" on:click=rename>
-                                        {text.save}
-                                    </button>
-                                </div>
-                                <div class="form-actions">
-                                    <button type="button" class="secondary" on:click=delete>
-                                        {move || if armed.get() { copy.get().confirm_delete } else { copy.get().delete }}
-                                    </button>
-                                    {move || armed.get().then(|| view! {
-                                        <button type="button" class="ghost" on:click=move |_| set_armed.set(false)>
-                                            {move || copy.get().cancel}
-                                        </button>
-                                    })}
-                                </div>
-                            }.into_any()
-                        }
-                        None => view! {
-                            <p class="note">{move || copy.get().none_selected}</p>
-                        }.into_any(),
-                    }}
-                </aside>
-            </div>
-
-            <div class="connect-grid">
-                <form class="card connect-form" on:submit=move |event: leptos::ev::SubmitEvent| {
-                    event.prevent_default();
-                    export(());
-                }>
-                    <div class="card-head">
-                        <h2>{move || copy.get().export_title}</h2>
-                        <div class="chips">
-                            <button
-                                type="button"
-                                class="chip"
-                                class:active=move || !remote.get()
-                                on:click=move |_| set_remote.set(false)
-                            >
-                                {move || copy.get().local}
-                            </button>
-                            <button
-                                type="button"
-                                class="chip"
-                                class:active=move || remote.get()
-                                on:click=move |_| set_remote.set(true)
-                            >
-                                {move || copy.get().ssh}
-                            </button>
+    {move || error.get().map(|message| view! { <p role="alert" class="error-banner">{message}</p> })}
+                    </div></div>
+                })}
+                {move || (dialog.get()==Some(ModelDialog::Publish)).then(|| view! {
+                    <div class="modal-backdrop model-backdrop"><div role="dialog" aria-modal="true" aria-label=move || copy.get().publish_title class="modal-panel model-dialog">
+                        <button type="button" class="modal-close" aria-label=move || copy.get().cancel on:click=move |_| set_dialog.set(None)>"×"</button>
+                    <form class="card session-card" on:submit=move |event: leptos::ev::SubmitEvent| {
+                        event.prevent_default();
+                        publish(());
+                    }>
+                        <div class="card-head">
+                            <h2>{move || copy.get().publish_title}</h2>
                         </div>
-                    </div>
-                    <div class="fields train-fields">
-                        <label class="field">
-                            <span>{move || copy.get().root}</span>
-                            <input
-                                type="text"
-                                prop:value=move || root.get()
-                                placeholder=move || copy.get().root_hint
-                                on:input=move |event| set_root.set(event_target_value(&event))
-                            />
-                        </label>
-                        {move || remote.get().then(|| view! {
+                        <div class="fields train-fields">
                             <label class="field">
-                                <span>{move || copy.get().host}</span>
+                                <span>{move || copy.get().root}</span>
                                 <input
                                     type="text"
-                                    prop:value=move || host.get()
-                                    placeholder=move || copy.get().host_hint
-                                    on:input=move |event| set_host.set(event_target_value(&event))
+                                    prop:value=move || pub_root.get()
+                                    placeholder=move || copy.get().root_hint
+                                    on:input=move |event| set_pub_root.set(event_target_value(&event))
                                 />
                             </label>
-                        })}
-                        {move || (!remote.get()).then(|| view! {
                             <label class="field">
                                 <span>{move || copy.get().uv}</span>
                                 <input
                                     type="text"
-                                    prop:value=move || uv.get()
+                                    prop:value=move || pub_uv.get()
                                     placeholder=move || copy.get().uv_hint
-                                    on:input=move |event| set_uv.set(event_target_value(&event))
+                                    on:input=move |event| set_pub_uv.set(event_target_value(&event))
                                 />
                             </label>
-                        })}
-                        <label class="field">
-                            <span>{move || copy.get().task}</span>
-                            <input
-                                type="text"
-                                prop:value=move || task.get()
-                                on:input=move |event| set_task.set(event_target_value(&event))
-                            />
-                        </label>
-                        <label class="field">
-                            <span>{move || copy.get().checkpoint}</span>
-                            <input
-                                type="text"
-                                prop:value=move || checkpoint.get()
-                                placeholder=move || copy.get().checkpoint_hint
-                                on:input=move |event| set_checkpoint.set(event_target_value(&event))
-                            />
-                        </label>
-                        <label class="field"><span>{move || locale.get().pick("保存位置", "Save location")}</span>
-                            <input type="text" placeholder="/path/to/policy.onnx" prop:value=move || output.get() on:input=move |ev| set_output.set(event_target_value(&ev)) />
-                        </label>
-                        <details><summary>{move || locale.get().pick("高级选项", "Advanced options")}</summary>
-                        <label class="field"><span>{move || locale.get().pick("或 W&B 运行路径", "Or W&B run path")}</span>
-                            <input type="text" placeholder="entity/project/run_id" prop:value=move || wandb.get() on:input=move |ev| set_wandb.set(event_target_value(&ev)) />
-                        </label>
-                        <label class="field">
-                            <span>{move || copy.get().motion_file}</span>
-                            <input
-                                type="text"
-                                prop:value=move || motion_file.get()
-                                placeholder=move || copy.get().motion_file_hint
-                                on:input=move |event| set_motion_file.set(event_target_value(&event))
-                            />
-                        </label>
-                        </details>
-                    </div>
-                    <div class="form-actions">
-                        <button
-                            type="submit"
-                            class="primary"
-                            disabled=move || exporting.get()
-                        >
-                            {move || if exporting.get() { copy.get().exporting } else { copy.get().export }}
-                        </button>
-                    </div>
-                </form>
-
-                <form class="card session-card" on:submit=move |event: leptos::ev::SubmitEvent| {
-                    event.prevent_default();
-                    publish(());
-                }>
-                    <div class="card-head">
-                        <h2>{move || copy.get().publish_title}</h2>
-                    </div>
-                    <div class="fields train-fields">
-                        <label class="field">
-                            <span>{move || copy.get().root}</span>
-                            <input
-                                type="text"
-                                prop:value=move || pub_root.get()
-                                placeholder=move || copy.get().root_hint
-                                on:input=move |event| set_pub_root.set(event_target_value(&event))
-                            />
-                        </label>
-                        <label class="field">
-                            <span>{move || copy.get().uv}</span>
-                            <input
-                                type="text"
-                                prop:value=move || pub_uv.get()
-                                placeholder=move || copy.get().uv_hint
-                                on:input=move |event| set_pub_uv.set(event_target_value(&event))
-                            />
-                        </label>
-                        <label class="field">
-                            <span>{move || copy.get().repo}</span>
-                            <input
-                                type="text"
-                                prop:value=move || pub_repo.get()
-                                placeholder=move || copy.get().repo_hint
-                                on:input=move |event| set_pub_repo.set(event_target_value(&event))
-                            />
-                        </label>
-                        <div class="field-row">
                             <label class="field">
-                                <span>{move || copy.get().kind}</span>
-                                <select on:change=move |event| {
-                                    set_pub_kind.set(match event_target_value(&event).as_str() {
-                                        "episodic" => PublishKind::Episodic,
-                                        _ => PublishKind::Perpetual,
-                                    });
-                                }>
-                                    <option value="perpetual" selected=move || pub_kind.get() == PublishKind::Perpetual>
-                                        {move || copy.get().perpetual}
-                                    </option>
-                                    <option value="episodic" selected=move || pub_kind.get() == PublishKind::Episodic>
-                                        {move || copy.get().episodic}
-                                    </option>
-                                </select>
-                            </label>
-                            <label class="field">
-                                <span>{move || copy.get().duration}</span>
+                                <span>{move || copy.get().repo}</span>
                                 <input
-                                    type="number"
-                                    prop:value=move || pub_duration.get()
-                                    on:input=move |event| set_pub_duration.set(event_target_value(&event))
+                                    type="text"
+                                    prop:value=move || pub_repo.get()
+                                    placeholder=move || copy.get().repo_hint
+                                    on:input=move |event| set_pub_repo.set(event_target_value(&event))
                                 />
                             </label>
+                            <div class="field-row">
+                                <label class="field">
+                                    <span>{move || copy.get().kind}</span>
+                                    <select on:change=move |event| {
+                                        set_pub_kind.set(match event_target_value(&event).as_str() {
+                                            "episodic" => PublishKind::Episodic,
+                                            _ => PublishKind::Perpetual,
+                                        });
+                                    }>
+                                        <option value="perpetual" selected=move || pub_kind.get() == PublishKind::Perpetual>
+                                            {move || copy.get().perpetual}
+                                        </option>
+                                        <option value="episodic" selected=move || pub_kind.get() == PublishKind::Episodic>
+                                            {move || copy.get().episodic}
+                                        </option>
+                                    </select>
+                                </label>
+                                <label class="field">
+                                    <span>{move || copy.get().duration}</span>
+                                    <input
+                                        type="number"
+                                        prop:value=move || pub_duration.get()
+                                        on:input=move |event| set_pub_duration.set(event_target_value(&event))
+                                    />
+                                </label>
+                            </div>
                         </div>
-                    </div>
-                    <div class="form-actions">
-                        <button
-                            type="submit"
-                            class="primary"
-                            disabled=move || publishing.get() || selected.get().is_none()
-                        >
-                            {move || if publishing.get() { copy.get().publishing } else { copy.get().publish }}
-                        </button>
-                    </div>
-                </form>
-            </div>
-        </section>
-    }
+                        <div class="form-actions">
+                            <button
+                                type="submit"
+                                class="primary"
+                                disabled=move || publishing.get() || selected.get().is_none()
+                            >
+                                {move || if publishing.get() { copy.get().publishing } else { copy.get().publish }}
+                            </button>
+                        </div>
+                    </form>{move || error.get().map(|message| view! { <p role="alert" class="error-banner">{message}</p> })}
+                    </div></div>
+                })}
+            </section>
+        }
 }

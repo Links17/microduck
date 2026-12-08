@@ -46,11 +46,11 @@ pub enum TrainingTarget {
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct TrainingResume {
-    /// A previous run directory name (a regex for mjlab's `load-run`).
-    pub run: String,
-    /// A checkpoint file name inside it (a regex for `load-checkpoint`).
-    pub checkpoint: String,
+#[serde(untagged)]
+pub enum TrainingResume {
+    Run { run: String, checkpoint: String },
+    File { path: String },
+    Upload { local_file: String },
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -78,18 +78,32 @@ impl TrainingSpec {
         positive("environment count", u64::from(self.num_envs), 1_048_576)?;
         positive("save interval", u64::from(self.save_interval), 1_000_000)?;
         self.target.validate()?;
-        if let Some(resume) = &self.resume {
-            pattern("resume run", &resume.run)?;
-            pattern("resume checkpoint", &resume.checkpoint)?;
+        match &self.resume {
+            Some(TrainingResume::Run { run, checkpoint }) => {
+                pattern("resume run", run)?;
+                pattern("resume checkpoint", checkpoint)?;
+            }
+            Some(TrainingResume::File { path } | TrainingResume::Upload { local_file: path })
+                if !Path::new(path).is_absolute() || !path.ends_with(".pt") =>
+            {
+                return Err(launch_error("resume needs an absolute .pt checkpoint path"));
+            }
+            _ => (),
         }
         Ok(())
     }
 
     pub fn command(&self) -> LaunchSpec {
-        let args = self.train_args();
+        let mut args = self.train_args();
         match &self.target {
             TrainingTarget::Local { uv, root } => {
-                LaunchSpec::new(uv.clone()).arg("run").args(args).cwd(root)
+                let executable = project_entry(root, "train");
+                if uv == "uv" && executable.is_file() {
+                    args.remove(0);
+                    LaunchSpec::new(executable).args(args).cwd(root)
+                } else {
+                    LaunchSpec::new(uv.clone()).arg("run").args(args).cwd(root)
+                }
             }
             TrainingTarget::Ssh { host, root } => {
                 let remote = format!(
@@ -105,8 +119,8 @@ impl TrainingSpec {
                     .arg("BatchMode=yes")
                     .arg("-o")
                     .arg("ConnectTimeout=15")
-                    .arg(host)
                     .arg("--")
+                    .arg(host)
                     .arg(remote)
             }
         }
@@ -131,15 +145,18 @@ impl TrainingSpec {
             "--agent.logger".to_owned(),
             "tensorboard".to_owned(),
         ];
-        if let Some(resume) = &self.resume {
+        if let Some(TrainingResume::Run { run, checkpoint }) = &self.resume {
             args.extend([
                 "--agent.resume".to_owned(),
                 "True".to_owned(),
                 "--agent.load-run".to_owned(),
-                resume.run.clone(),
+                run.clone(),
                 "--agent.load-checkpoint".to_owned(),
-                resume.checkpoint.clone(),
+                checkpoint.clone(),
             ]);
+        }
+        if let Some(TrainingResume::File { path }) = &self.resume {
+            args.extend(["--init-checkpoint".into(), path.clone()]);
         }
         args
     }
@@ -172,14 +189,57 @@ impl TrainingTarget {
 /// The command prints a boxed table whose rows are `| n | Task-ID |`. Reading
 /// it rather than hard-coding the list is the parity requirement — the
 /// repository owns which tasks exist.
+fn project_entry(root: &str, entry: &str) -> PathBuf {
+    let exe = if cfg!(windows) {
+        format!(".venv/Scripts/{entry}.exe")
+    } else {
+        format!(".venv/bin/{entry}")
+    };
+    Path::new(root).join(exe)
+}
+
+pub fn project_tasks(project: &Path) -> Result<Vec<String>> {
+    let manifest = project.parent().map(|p| p.join("runtime.json"));
+    if let Some(path) = manifest.filter(|path| path.is_file()) {
+        let bytes = std::fs::read(path).map_err(|e| {
+            studio_core::Error::with_code(studio_core::ErrorCode::WorkspaceRequest, e.to_string())
+        })?;
+        #[derive(serde::Deserialize)]
+        struct Runtime {
+            capabilities: Capabilities,
+        }
+        #[derive(serde::Deserialize)]
+        struct Capabilities {
+            tasks: Vec<String>,
+        }
+        let runtime: Runtime = serde_json::from_slice(&bytes).map_err(|e| {
+            studio_core::Error::with_code(studio_core::ErrorCode::WorkspaceRequest, e.to_string())
+        })?;
+        Ok(runtime.capabilities.tasks)
+    } else {
+        list_tasks(&TrainingTarget::Local {
+            root: project.to_string_lossy().into_owned(),
+            uv: "uv".into(),
+        })
+    }
+}
+
 pub fn list_tasks(target: &TrainingTarget) -> Result<Vec<String>> {
+    target.validate()?;
     let output = match target {
+        TrainingTarget::Local { uv, root }
+            if uv == "uv" && project_entry(root, "list-envs").is_file() =>
+        {
+            Command::new(project_entry(root, "list-envs"))
+                .current_dir(root)
+                .output()
+        }
         TrainingTarget::Local { uv, root } => Command::new(uv)
             .args(["run", "list-envs"])
             .current_dir(root)
             .output(),
         TrainingTarget::Ssh { host, root } => Command::new("ssh")
-            .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", host, "--"])
+            .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "--", host])
             .arg(format!("cd {} && uv run list-envs", quote(root)))
             .output(),
     }
@@ -192,7 +252,7 @@ pub fn list_tasks(target: &TrainingTarget) -> Result<Vec<String>> {
     }
     Ok(parse_task_table(&String::from_utf8_lossy(&output.stdout))
         .into_iter()
-        .filter(|task| task.contains("MicroDuck"))
+        .filter(|task| task.contains("MicroDuck") || task.contains("Wonderduck"))
         .collect())
 }
 
@@ -289,6 +349,41 @@ fn runs_root(target: &TrainingTarget) -> String {
             format!("{root}/logs/rsl_rl/{EXPERIMENT}")
         }
     }
+}
+
+/// Enumerate real training artifacts under logs/rsl_rl/<experiment>/<run>.
+pub fn project_checkpoints(project: &Path) -> Result<Vec<PathBuf>> {
+    let logs = project.join("logs");
+    let root = logs.join("rsl_rl");
+    let directory = |path: &Path| std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir());
+    if !directory(&logs) || !directory(&root) {
+        return Err(job_error("logs/rsl_rl is missing or is a symbolic link"));
+    }
+    let dirs = |path: &Path| -> Result<Vec<PathBuf>> {
+        std::fs::read_dir(path)
+            .map_err(|e| job_error(e.to_string()))?
+            .map(|entry| {
+                entry
+                    .map(|e| e.path())
+                    .map_err(|e| job_error(e.to_string()))
+            })
+            .filter(|p| p.as_deref().map_or(true, directory))
+            .collect()
+    };
+    let mut candidates = Vec::new();
+    for experiment in dirs(&root)? {
+        for run in dirs(&experiment)? {
+            candidates.extend(
+                entries_of(&run)
+                    .into_iter()
+                    .filter(|name| checkpoint_iteration(name).is_some())
+                    .map(|name| run.join(name)),
+            );
+        }
+    }
+    candidates.sort();
+    candidates.reverse();
+    Ok(candidates)
 }
 
 /// The checkpoint iterations of the newest run directory ending in `run_name`.
@@ -418,6 +513,38 @@ fn entries_of(directory: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Place the selected local checkpoint in the target project's content-addressed cache.
+fn stage_checkpoint(target: &TrainingTarget, file: &Path) -> Result<String> {
+    let TrainingTarget::Ssh { host, root } = target else {
+        return Err(job_error("checkpoint upload requires an SSH target"));
+    };
+    if !Path::new(root).is_absolute() {
+        return Err(job_error("an absolute remote project path is required"));
+    }
+    let digest = crate::library::sha256_file(file)?;
+    let cache = format!("{root}/.studio-checkpoints");
+    let destination = format!("{cache}/{digest}.pt");
+    let script = format!(
+        r#"set -e; umask 077; mkdir -p {cache}; tmp=$(mktemp {template}); trap 'rm -f "$tmp"' EXIT; cat > "$tmp"; mv "$tmp" {dest}"#,
+        cache = quote(&cache),
+        template = quote(&format!("{cache}/.incoming.XXXXXXXX")),
+        dest = quote(&destination)
+    );
+    let input = std::fs::File::open(file).map_err(|e| job_error(e.to_string()))?;
+    let result = ssh_command(host)
+        .arg(script)
+        .stdin(input)
+        .output()
+        .map_err(|e| job_error(e.to_string()))?;
+    if !result.status.success() {
+        return Err(job_error(format!(
+            "checkpoint upload failed ({})",
+            result.status
+        )));
+    }
+    Ok(destination)
+}
+
 fn ssh_command(host: &str) -> Command {
     let mut cmd = Command::new("ssh");
     cmd.args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "--", host]);
@@ -463,8 +590,12 @@ pub struct TrainingJob {
 impl TrainingJob {
     /// Prepare the run; nothing is spawned until [`start`](Self::start). The
     /// job directory holds the log the supervisor appends to.
-    pub fn new(spec: TrainingSpec, job_dir: &Path) -> Result<Self> {
+    pub fn new(mut spec: TrainingSpec, job_dir: &Path) -> Result<Self> {
         spec.validate()?;
+        if let Some(TrainingResume::Upload { local_file }) = &spec.resume {
+            let remote = stage_checkpoint(&spec.target, Path::new(local_file))?;
+            spec.resume = Some(TrainingResume::File { path: remote });
+        }
         let log_file = job_dir.join("train.log");
         let config = SupervisorConfig {
             log_file: Some(log_file.clone()),
@@ -726,7 +857,7 @@ mod tests {
     #[test]
     fn a_resume_adds_the_load_flags() {
         let mut request = spec(local());
-        request.resume = Some(TrainingResume {
+        request.resume = Some(TrainingResume::Run {
             run: ".*".to_owned(),
             checkpoint: "model_.*.pt".to_owned(),
         });
@@ -757,8 +888,7 @@ mod tests {
             &command.args[..4],
             ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15"]
         );
-        assert_eq!(command.args[4], "duck@host");
-        assert_eq!(command.args[5], "--");
+        assert_eq!(&command.args[4..6], ["--", "duck@host"]);
         let remote = &command.args[6];
         assert!(
             remote.starts_with("cd '/home/duck/my repo' && uv run 'train'"),
@@ -918,6 +1048,9 @@ Mean reward: 3.5";
         std::fs::write(newer.join("model_+12.pt"), b"x").unwrap();
         #[cfg(unix)]
         std::os::unix::fs::symlink(newer.join("model_25.pt"), newer.join("model_42.pt")).unwrap();
+        let project_files = project_checkpoints(directory.path()).unwrap();
+        assert_eq!(project_files.len(), 4);
+        assert!(project_files.contains(&newer.join("model_100.pt")));
         let mut checkpoints = list_checkpoints(&target, "studio-job-1").unwrap();
         checkpoints.sort_unstable();
         assert_eq!(checkpoints, [25, 100]);
@@ -947,6 +1080,8 @@ Mean reward: 3.5";
             };
             let checkpoint = training_checkpoint(&target, "run", 3).unwrap();
             assert_eq!(std::fs::read(&checkpoint.path).unwrap(), b"remote weights");
+            let remote = stage_checkpoint(&target, &checkpoint.path).unwrap();
+            assert_eq!(std::fs::read(remote).unwrap(), b"remote weights");
             return;
         }
         let directory = tempfile::tempdir().unwrap();

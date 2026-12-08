@@ -202,6 +202,27 @@ pub fn TrainPanel(locale: ReadSignal<Locale>) -> impl IntoView {
     let (busy, set_busy) = signal(false);
     let (error, set_error) = signal(Option::<String>::None);
 
+    let (library_path, set_library_path) = signal(None::<String>);
+    if let Some(model) = crate::panel::take_model() {
+        if let Some(id) = model.task {
+            set_tasks.set(vec![id.clone()]);
+            set_task.set(id);
+        }
+        spawn_local(async move {
+            match api::model_path(model.id).await {
+                Ok(path) => {
+                    set_library_path.set(Some(path.clone()));
+                    set_resume_checkpoint.set(path);
+                }
+                Err(e) => set_error.set(Some(e.coded())),
+            }
+            if let Ok(defaults) = api::viewer_defaults().await
+                && let Some(project) = defaults.project
+            {
+                set_root.set(project);
+            }
+        });
+    }
     let load_history = move || {
         spawn_local(async move {
             if let Ok(records) = api::training_history().await {
@@ -274,7 +295,13 @@ pub fn TrainPanel(locale: ReadSignal<Locale>) -> impl IntoView {
         );
         let resume = match (run.is_empty(), checkpoint.is_empty()) {
             (true, true) => None,
-            (false, false) => Some(TrainingResume { run, checkpoint }),
+            (false, false) => Some(TrainingResume::Run { run, checkpoint }),
+            (true, false) if remote.get() && library_path.get().as_deref() == Some(&checkpoint) => {
+                Some(TrainingResume::Upload {
+                    local_file: checkpoint,
+                })
+            }
+            (true, false) => Some(TrainingResume::File { path: checkpoint }),
             _ => {
                 set_error.set(Some(copy.get().resume_hint.to_owned()));
                 return;

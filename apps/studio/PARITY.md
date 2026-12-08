@@ -24,8 +24,8 @@
 | Task registry (34 Microduck tasks) | `microduck_rl list-envs`; `parse_task_table` | exact (read dynamically) |
 | TensorBoard / W&B | AOT strings; `--agent.logger tensorboard` | approx (TensorBoard run directory; in-app curve parses rsl_rl output; W&B out) |
 | History, reward curves, checkpoints | `training_*`, `checkpoint_browser`; `src-tauri/src/training.rs` | exact (JSON history, parsed curve, `model_<n>.pt` scan; local and SSH live/history checkpoints import into the library with the run task) |
-| Model library, import `.pt`/ONNX | `workbench_models`, `model_slots`; `studio-runtime/src/library.rs`, `ui/src/models.rs` | exact (SHA256 identity, JSON records) |
-| ONNX export | `microduck_rl scripts/export.py`; `Library::export` | exact (local or over SSH, `--checkpoint-file`, optional `--motion-file`) |
+| Model library, import `.pt`/ONNX | `workbench_models`, `model_slots`; `studio-runtime/src/library.rs`, `ui/src/models.rs` | implemented (search/list/detail and import dialog, native file picker, optional name and six slot overrides, canonical-path registration, duplicate refusal, equal-content files at separate paths, source-preserving removal; managed imports keep SHA256 identity) |
+| ONNX export | `microduck_rl scripts/export.py`; `Library::export` | implemented (local or SSH, task choice, local checkpoint candidates, optional motion and save location; reference recovery behavior under review) |
 | W&B run export | Observed advanced export dialog; runtime export CLI | implemented (entity/project/run, optional motion and local ONNX output; live W&B validation pending) |
 | Official model download | Official catalog and HTTP sidecars | out |
 | Deploy to robot | `robot_deployment`, `microduck_backend`; `ui/src/deploy.rs` | approx (HF `publish` + `policy.fetch`; path load for a shared filesystem) |
