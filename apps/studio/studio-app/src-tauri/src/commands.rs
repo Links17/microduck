@@ -769,3 +769,15 @@ pub async fn deployment_apply(
 pub async fn nearby_robots() -> Result<studio_robot::discovery::ScanReport, CommandError> {
     Ok(studio_robot::discovery::scan().await?)
 }
+
+#[tauri::command]
+pub async fn robot_wifi(
+    name: String,
+    action: studio_robot::wifi::Action,
+    ssid: String,
+    password: String,
+    pin: String,
+    setup: String,
+) -> Result<studio_robot::wifi::Report, CommandError> {
+    Ok(studio_robot::wifi::run(name, action, ssid, password, pin, setup).await?)
+}

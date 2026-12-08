@@ -380,3 +380,7 @@ rendezvous beyond HF OAuth on publish, app auto-update, official-model download
 or bundling (a local WonderRL install is read in place), W&B export, in-app
 video, and multi-robot simulation. Each is `out`
 in `PARITY.md`; adding one starts with this page, not with a flag.
+
+### Nearby robot Wi-Fi setup
+
+The deployment connection dialog discovers robots by their BLE service. For a selected robot, Studio delegates status, network scan, join and label setup-code registration to the official desktop duckctl installed in ~/.local/bin or on PATH. No advertised IPv4 address is required. A returned IPv4 enables the existing LAN connection action.

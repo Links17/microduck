@@ -97,6 +97,7 @@ pub fn run() {
             commands::model_path,
             commands::deployment_inspect,
             commands::nearby_robots,
+            commands::robot_wifi,
             commands::deployment_apply,
             commands::models_resolve,
             commands::model_export,

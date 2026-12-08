@@ -864,3 +864,23 @@ pub struct ScanReport {
 pub async fn nearby_robots() -> Result<ScanReport, UiError> {
     invoke_no_args("nearby_robots").await
 }
+#[derive(Clone, Default, Deserialize)]
+pub struct WifiReport {
+    #[serde(default)]
+    pub networks: Vec<String>,
+    pub state: Option<String>,
+    pub ip4: Option<String>,
+    pub ssid: Option<String>,
+}
+#[derive(Serialize)]
+pub struct WifiArgs {
+    pub name: String,
+    pub action: &'static str,
+    pub ssid: String,
+    pub password: String,
+    pub pin: String,
+    pub setup: String,
+}
+pub async fn robot_wifi(args: WifiArgs) -> Result<WifiReport, UiError> {
+    invoke("robot_wifi", args).await
+}

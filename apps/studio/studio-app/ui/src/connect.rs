@@ -394,14 +394,18 @@ pub fn ConnectPanel(
                             else{format!("Found {} BLE devices ({} unnamed). None advertised the Microduck service. Check that the robot has booted, disconnect other Bluetooth clients and retry.",report.devices,report.unnamed)};
                             view!{<p role="status">{message}</p>}.into_any()}else{
                             report.robots.into_iter().map(|robot|{
+                                let wifi_name=robot.name.clone();
                                 let address=robot.address;
-                                let label=address.clone().unwrap_or_else(||if robot.needs_wifi{locale.get().pick("尚未接入 Wi-Fi，请先配网","Join Wi-Fi first")}else{locale.get().pick("未广播 IP，请手动输入","IP unavailable — enter it manually")}.into());
+                                let label=address.clone().unwrap_or_else(||if robot.needs_wifi{locale.get().pick("尚未接入 Wi-Fi，请先配网","Join Wi-Fi first")}else{locale.get().pick("未广播 IP，可查询 Wi-Fi 状态","IP unavailable — check Wi-Fi status")}.into());
                                 view!{<div class="nearby-device"><div><strong>{robot.name}</strong><small>{label}</small></div><button type="button" class="secondary" disabled={let missing=address.is_none();move||missing||busy.get()} on:click=move |_|{
                                     if let Some(ip)=address.clone(){
                                         set_host.set(ip.clone());set_port.set("8443".into());set_error.set(None);set_note.set(None);set_busy.set(true);
                                         connect_robot(ConnectRequest::Lan{host:ip,port:Some(8443)},set_session,set_busy,set_error,set_policies,set_skills);
                                     }
-                                }>{locale.get().pick("连接这台","Connect")}</button></div>}
+                                }>{locale.get().pick("连接这台","Connect")}</button></div>
+                                <WifiSetup name=wifi_name locale=locale on_address=Callback::new(move |(name,ip):(String,String)|{
+                                    nearby.update(|report|{if let Some(robot)=report.as_mut().and_then(|r|r.robots.iter_mut().find(|r|r.name==name)){robot.address=Some(ip);robot.needs_wifi=false;}});
+                                })/>}
                             }).collect_view().into_any()
                         })}
                         </div>
@@ -823,5 +827,99 @@ pub fn ConnectPanel(
                 </form>
             </div>
         </section>
+    }
+}
+
+#[component]
+fn WifiSetup(
+    name: String,
+    locale: ReadSignal<Locale>,
+    on_address: Callback<(String, String)>,
+) -> impl IntoView {
+    let robot = StoredValue::new(name);
+    let open = RwSignal::new(false);
+    let busy = RwSignal::new(false);
+    let ssid = RwSignal::new(String::new());
+    let password = RwSignal::new(String::new());
+    let pin = RwSignal::new(String::new());
+    let setup = RwSignal::new(String::new());
+    let message = RwSignal::new(String::new());
+    let networks = RwSignal::new(Vec::<String>::new());
+    let run = move |action: &'static str| {
+        if busy.get_untracked() {
+            return;
+        }
+        busy.set(true);
+        message.set(
+            locale
+                .get()
+                .pick(
+                    "正在通过蓝牙请求机器人…",
+                    "Contacting robot over Bluetooth…",
+                )
+                .into(),
+        );
+        let args = crate::api::WifiArgs {
+            name: robot.get_value(),
+            action,
+            ssid: ssid.get_untracked(),
+            password: if action == "join" {
+                password.get_untracked()
+            } else {
+                String::new()
+            },
+            pin: pin.get_untracked(),
+            setup: if action == "authorize" {
+                setup.get_untracked()
+            } else {
+                String::new()
+            },
+        };
+        spawn_local(async move {
+            match crate::api::robot_wifi(args).await {
+                Ok(report) => {
+                    if action == "scan" {
+                        message.set(format!("{} Wi-Fi", report.networks.len()));
+                        networks.set(report.networks);
+                    } else {
+                        message.set(
+                            [report.state, report.ssid, report.ip4.clone()]
+                                .into_iter()
+                                .flatten()
+                                .collect::<Vec<_>>()
+                                .join(" · "),
+                        );
+                    }
+                    if action == "join" {
+                        password.set(String::new());
+                    }
+                    if action == "authorize" {
+                        setup.set(String::new());
+                    }
+                    if let Some(ip) = report.ip4 {
+                        busy.set(false);
+                        on_address.run((robot.get_value(), ip));
+                        return;
+                    }
+                }
+                Err(e) => message.set(e.coded()),
+            }
+            busy.set(false);
+        });
+    };
+    view! {
+        <div class="wifi-setup"><button type="button" class="secondary" on:click=move |_|open.update(|v| *v = !*v)>{move||locale.get().pick("配置 Wi-Fi","Set up Wi-Fi")}</button>
+        <Show when=move||open.get()><fieldset disabled=move||busy.get()>
+            <button type="button" class="secondary" on:click=move |_|run("status")>{move||locale.get().pick("查看网络状态","Check network status")}</button>
+            <button type="button" class="secondary" on:click=move |_|run("scan")>{move||locale.get().pick("扫描网络","Scan networks")}</button>
+            <select aria-label="Wi-Fi" on:change=move|e|ssid.set(event_target_value(&e))><option value="">{move||locale.get().pick("选择网络","Select a network")}</option>{move||networks.get().into_iter().map(|name|view!{<option value=name.clone()>{name.clone()}</option>}).collect_view()}</select>
+            <label class="field">"SSID"<input prop:value=move||ssid.get() on:input=move|e|ssid.set(event_target_value(&e))/></label>
+            <label class="field">{move||locale.get().pick("Wi-Fi 密码（开放网络留空）","Wi-Fi password (leave blank for open networks)")}<input type="password" autocomplete="off" prop:value=move||password.get() on:input=move|e|password.set(event_target_value(&e))/></label>
+            <details><summary>{move||locale.get().pick("机器人配对凭据","Robot credentials")}</summary>
+            <label class="field">"PIN"<input type="password" maxlength="6" autocomplete="off" on:input=move|e|pin.set(event_target_value(&e))/></label>
+            <label class="field">{move||locale.get().pick("标签设置码","Label setup code")}<input type="password" autocomplete="off" prop:value=move||setup.get() on:input=move|e|setup.set(event_target_value(&e))/></label>
+            <button class="secondary" type="button" disabled=move||setup.get().is_empty() on:click=move |_|run("authorize")>{move||locale.get().pick("保存设置码","Save setup code")}</button></details>
+            <button type="button" class="primary" disabled=move||ssid.get().is_empty() on:click=move |_|run("join")>{move||locale.get().pick("加入网络","Join network")}</button>
+        </fieldset><p role="status">{move||message.get()}</p></Show></div>
     }
 }

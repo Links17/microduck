@@ -2834,3 +2834,15 @@ button:focus-visible {
 .manual-connect[open] > .segmented {margin:12px 0}
 .nearby-robots .primary {justify-self:start}
 .robot-connect.discovering > .card {display:none}
+
+.wifi-setup fieldset {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 8px 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.wifi-setup .field { display: grid; gap: 4px; }
+.wifi-setup select, .wifi-setup input { width: 100%; box-sizing: border-box; }

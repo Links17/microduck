@@ -27,6 +27,13 @@ async function run() {
       window.scanned=0;
       window.__TAURI__={event:{listen:async()=>()=>{}},core:{invoke:async(command,args)=>{
         if(command==="nearby_robots") return window.scanned++===0?{devices:19,unnamed:13,robots:[]}:{devices:2,unnamed:0,robots:[{name:"duck-offline",address:null,needs_wifi:true},{name:"duck-test",address:"192.0.2.10",needs_wifi:false}]};
+        if(command==="robot_wifi") {
+          if(args.name!=="duck-offline") throw Error("wrong robot");
+          if(args.action==="scan") return {networks:["Test Wi-Fi"]};
+          if(args.action==="status") throw {code:1001,message:"Bluetooth timed out"};
+          window.joined=args;
+          return {state:"connected",ip4:"192.0.2.42"};
+        }
         if(command==="connect") {window.connectedTo=args.request;return {generation:1,kind:"lan",endpoint:"192.0.2.10:8443"};}
         if(command==="models_list") return [{id:"walk-id",kind:"onnx",slot:"walking",name:"Walking policy",file:"walk.onnx",sha256:"b".repeat(64),origin:"imported",bytes:100,importedAt:1}];
         if(command==="deployment_inspect") return [slot];
@@ -63,9 +70,17 @@ async function run() {
     await dialog.getByRole("button",{name:/查找附近的 Microduck|Find nearby Microducks/}).click();
     const robots=dialog.locator(".nearby-device");
     await robots.last().waitFor();
-    assert.equal(await robots.first().locator("button").isDisabled(),true);
-    await robots.last().locator("button").click();
-    await page.waitForFunction(()=>window.connectedTo?.host==="192.0.2.10");
+    await dialog.getByRole("button",{name:/配置 Wi-Fi|Set up Wi-Fi/}).first().click({timeout:3000});
+    await dialog.getByRole("button",{name:/查看网络状态|Check network status/}).click();
+    await dialog.getByText("[1001] Bluetooth timed out").waitFor();
+    await dialog.getByRole("button",{name:/扫描网络|Scan networks/}).click();
+    await dialog.locator(".wifi-setup select").selectOption("Test Wi-Fi");
+    await dialog.locator(".wifi-setup input[type=password]").first().fill("test-password");
+    await dialog.getByRole("button",{name:/加入网络|Join network/}).click();
+    await dialog.getByText(/192.0.2.42/).first().waitFor();
+    assert.equal(await page.evaluate(()=>window.joined.ssid),"Test Wi-Fi");
+    await robots.first().getByRole("button",{name:/^连接这台$|^Connect$/}).click();
+    await page.waitForFunction(()=>window.connectedTo?.host==="192.0.2.42");
     assert.equal(await page.evaluate(()=>window.connectedTo.port),8443);
     console.log("Nearby selection, missing Wi-Fi and official Microduck connection passed.");
     console.log("Deployment selection, connection, confirmed readback and clearing passed.");
