@@ -98,12 +98,16 @@ impl TrainingSpec {
         match &self.target {
             TrainingTarget::Local { uv, root } => {
                 let executable = project_entry(root, "train");
-                if uv == "uv" && executable.is_file() {
+                let command = if uv == "uv" && executable.is_file() {
                     args.remove(0);
                     LaunchSpec::new(executable).args(args).cwd(root)
                 } else {
                     LaunchSpec::new(uv.clone()).arg("run").args(args).cwd(root)
-                }
+                };
+                // The macOS runtime has no CUDA device; mjlab defaults to GPU 0.
+                #[cfg(target_os = "macos")]
+                let command = command.env("CUDA_VISIBLE_DEVICES", "");
+                command
             }
             TrainingTarget::Ssh { host, root } => {
                 let remote = format!(
@@ -244,13 +248,17 @@ pub fn list_tasks(target: &TrainingTarget) -> Result<Vec<String>> {
             .output(),
     }
     .map_err(|error| launch_error(format!("running list-envs: {error}")))?;
-    if !output.status.success() {
+    let tasks = parse_task_table(&String::from_utf8_lossy(&output.stdout));
+    // mjlab's console entry point returns the number of rows as its exit code.
+    let reported_count =
+        !tasks.is_empty() && output.status.code() == Some((tasks.len() % 256) as i32);
+    if !output.status.success() && !reported_count {
         return Err(launch_error(format!(
             "list-envs exited with {}",
             output.status
         )));
     }
-    Ok(parse_task_table(&String::from_utf8_lossy(&output.stdout))
+    Ok(tasks
         .into_iter()
         .filter(|task| task.contains("MicroDuck") || task.contains("Wonderduck"))
         .collect())
@@ -1127,7 +1135,11 @@ exec /bin/sh -c "$script"
         })
         .unwrap();
         assert!(tasks.len() > 20, "only {} tasks", tasks.len());
-        assert!(tasks.iter().all(|task| task.contains("MicroDuck")));
+        assert!(
+            tasks
+                .iter()
+                .all(|task| task.contains("MicroDuck") || task.contains("Wonderduck"))
+        );
         assert!(
             tasks
                 .iter()
@@ -1147,7 +1159,7 @@ exec /bin/sh -c "$script"
             r#"#!/bin/sh
 if [ "$2" = "list-envs" ]; then
   printf '| 1  | Mjlab-Velocity-Flat-MicroDuck |\n'
-  exit 0
+  exit 1
 fi
 printf '\033[1m Learning iteration 1/5 \033[0m\n'
 printf 'Mean reward: 1.50\n'

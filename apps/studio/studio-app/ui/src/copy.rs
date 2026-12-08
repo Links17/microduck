@@ -922,7 +922,7 @@ const ZH: Catalog = Catalog {
         PanelText {
             name: "训练",
             title: "训练一份策略",
-            summary: "在本机 NVIDIA 主机或通过 SSH 的远程主机上启动训练任务，并跟踪奖励曲线与检查点。",
+            summary: "在本机或通过 SSH 连接的远程主机上启动训练任务，并跟踪奖励曲线与检查点。",
         },
         PanelText {
             name: "模型",
@@ -1378,7 +1378,7 @@ const EN: Catalog = Catalog {
         PanelText {
             name: "Train",
             title: "Train a policy",
-            summary: "Launch a training job on a local NVIDIA host or a remote host over SSH, then follow reward curves and checkpoints.",
+            summary: "Launch a training job locally or on a remote host over SSH, then follow reward curves and checkpoints.",
         },
         PanelText {
             name: "Models",

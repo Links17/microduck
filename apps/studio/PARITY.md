@@ -19,9 +19,9 @@
 | CSV / NPZ / XML inputs | AOT strings, `wonderduck_visuals.py`; `src-tauri/src/{recording,viewer}.rs`, `studio-runtime/src/library.rs` | approx (CSV recording, `.xml` scene, `.npz` to export; no motion NPZ in simulation) |
 | Speed multiplier, pause, stop, pose, push | AOT strings, embedded viewer; `resources/studio_viewer.py` | approx (speed, pause, stop, reset, drive, push and pose over the loopback channel) |
 | Running screen and end summary | AOT strings, embedded viewer; `ui/src/viewer.rs` | exact (light viewport with FPS, grouped key bar for move/actions/disturbance/simulation, follow-latest log, end button, frozen-log summary with back-to-setup) |
-| Local NVIDIA training | `local_training`, `runtime_hardware`; `studio-runtime/src/training.rs`, `ui/src/train.rs` | approx (orchestrates `uv run train`; Linux GPU only) |
+| Local NVIDIA training | `local_training`, `runtime_hardware`; `studio-runtime/src/training.rs`, `ui/src/train.rs` | approx (installed train executable or uv; macOS CPU verified with an imported PT, one training iteration and checkpoint import; Linux GPU execution requires a CUDA host) |
 | SSH remote training | `ssh_cloud_*`, `wonderduck_remote_job.py`; `studio-runtime/src/training.rs` | exact (system `ssh`, `BatchMode=yes`) |
-| Task registry (34 Microduck tasks) | `microduck_rl list-envs`; `parse_task_table` | exact (read dynamically) |
+| Training task registry | `microduck_rl list-envs`; `parse_task_table` | implemented (reads the registry dynamically; tested with the installed runtime returning its 52-row count as the exit status) |
 | TensorBoard / W&B | AOT strings; `--agent.logger tensorboard` | approx (TensorBoard run directory; in-app curve parses rsl_rl output; W&B out) |
 | History, reward curves, checkpoints | `training_*`, `checkpoint_browser`; `src-tauri/src/training.rs` | exact (JSON history, parsed curve, `model_<n>.pt` scan; local and SSH live/history checkpoints import into the library with the run task) |
 | Model library, import `.pt`/ONNX | `workbench_models`, `model_slots`; `studio-runtime/src/library.rs`, `ui/src/models.rs` | implemented (search/list/detail and import dialog, native file picker, optional name and six slot overrides, canonical-path registration, duplicate refusal, equal-content files at separate paths, source-preserving removal; managed imports keep SHA256 identity) |

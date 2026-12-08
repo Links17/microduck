@@ -243,10 +243,12 @@ simulation command. Custom scenes are `.xml` and are passed as `--scene`.
 
 ## Training
 
-The studio orchestrates `microduck_rl`'s own training command; it does not
-implement RL. The task registry is read at run time with `uv run list-envs`, so
-the repository stays the source of truth for which tasks exist; the studio keeps
-the rows whose ids name this robot.
+The studio runs the project's training command and reads its task registry with
+`list-envs`. It uses the installed virtual environment's entry points when
+available and otherwise invokes them through `uv run`. The registry parser
+accepts mjlab's row-count exit status and keeps the rows for this robot.
+Local training on macOS uses the CPU. SSH training uses the remote host's
+device configuration.
 
 A request becomes one never-restarting supervised process
 (`Supervisor::process`, `max_restarts: 0` — a crashed training run is a result,

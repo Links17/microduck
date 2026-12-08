@@ -459,6 +459,55 @@ sleep 30
 
     #[cfg(unix)]
     #[test]
+    #[ignore = "needs STUDIO_EXPORT_PROJECT, STUDIO_EXPORT_CHECKPOINT and STUDIO_EXPORT_TASK"]
+    fn a_real_imported_pt_resumes_training_and_returns_a_new_checkpoint_to_models() {
+        use crate::models::ModelState;
+        use std::time::{Duration, Instant};
+
+        let scratch = tempfile::tempdir().unwrap();
+        let project = PathBuf::from(std::env::var_os("STUDIO_EXPORT_PROJECT").unwrap());
+        std::os::unix::fs::symlink(project.join(".venv"), scratch.path().join(".venv")).unwrap();
+        let models = ModelState::with_root(scratch.path().join("models"));
+        let source = models
+            .import(&std::env::var("STUDIO_EXPORT_CHECKPOINT").unwrap())
+            .unwrap();
+        let training = TrainingState::with_root(scratch.path().join("jobs"));
+        let mut spec = request(TrainingTarget::Local {
+            root: scratch.path().display().to_string(),
+            uv: "uv".into(),
+        });
+        spec.task = std::env::var("STUDIO_EXPORT_TASK").unwrap();
+        spec.iterations = 1;
+        spec.num_envs = 1;
+        spec.resume = Some(TrainingResume::File {
+            path: models.path(&source.id).unwrap(),
+        });
+        let job = training.start(spec).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(180);
+        while training.status().unwrap().running {
+            assert!(Instant::now() < deadline, "training timed out");
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        let result = training.job(&job.record.id).unwrap();
+        assert_eq!(
+            result.record.phase,
+            TrainingPhase::Stopped,
+            "{:?}",
+            result.logs
+        );
+        let iteration = *result
+            .checkpoints
+            .last()
+            .expect("training produced a checkpoint");
+        let (checkpoint, task) = training.checkpoint(&job.record.id, iteration).unwrap();
+        let imported = models.import_checkpoint(&checkpoint, task.clone()).unwrap();
+        assert_eq!(imported.task.as_deref(), Some(task.as_str()));
+        assert_ne!(imported.sha256, source.sha256);
+        assert!(PathBuf::from(models.path(&imported.id).unwrap()).is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_run_is_started_polled_stopped_and_remembered() {
         let directory = tempfile::tempdir().unwrap();
         let state = TrainingState::with_root(directory.path().join("jobs"));
