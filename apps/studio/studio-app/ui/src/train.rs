@@ -138,7 +138,13 @@ fn log_view(logs: Vec<String>, empty: &'static str) -> AnyView {
     view! { <pre class="logs">{lines.join("\n")}</pre> }.into_any()
 }
 
-fn checkpoints_view(checkpoints: Vec<u32>, text: &TrainText) -> AnyView {
+fn checkpoints_view(
+    checkpoints: Vec<u32>,
+    record: &TrainingRecord,
+    text: &TrainText,
+    busy: RwSignal<bool>,
+    feedback: RwSignal<Option<String>>,
+) -> AnyView {
     if checkpoints.is_empty() {
         return view! { <p class="note">{text.no_checkpoints}</p> }.into_any();
     }
@@ -146,7 +152,27 @@ fn checkpoints_view(checkpoints: Vec<u32>, text: &TrainText) -> AnyView {
         <div class="chips">
             {checkpoints
                 .into_iter()
-                .map(|iteration| view! { <span class="chip static">{format!("model_{iteration}.pt")}</span> })
+                .map(|iteration| {
+                    let name = format!("model_{iteration}.pt");
+                    if matches!(record.target, TrainingTarget::Ssh { .. }) {
+                        return view! { <span class="chip static">{name}</span> }.into_any();
+                    }
+                    let id = record.id.clone();
+                    let saved = text.saved_checkpoint;
+                    view! { <button type="button" class="chip" disabled=move || busy.get() on:click=move |_| {
+                        let id = id.clone();
+                        busy.set(true);
+                        feedback.set(None);
+                        spawn_local(async move {
+                            let message = match api::training_import_checkpoint(id, iteration).await {
+                                Ok(model) => format!("{saved} · {}", model.name),
+                                Err(error) => error.coded(),
+                            };
+                            feedback.set(Some(message));
+                            busy.set(false);
+                        });
+                    }>{name}" · "{text.import_checkpoint}</button> }.into_any()
+                })
                 .collect_view()}
         </div>
     }
@@ -158,6 +184,8 @@ pub fn TrainPanel(locale: ReadSignal<Locale>) -> impl IntoView {
     let copy = Memo::new(move |_| catalog(locale.get()).train);
     let sheet = Memo::new(move |_| catalog(locale.get()).panels[Panel::Train.index()]);
 
+    let importing = RwSignal::new(false);
+    let feedback = RwSignal::new(None::<String>);
     let (remote, set_remote) = signal(false);
     let (root, set_root) = signal(String::new());
     let (host, set_host) = signal(String::new());
@@ -329,6 +357,7 @@ pub fn TrainPanel(locale: ReadSignal<Locale>) -> impl IntoView {
 
     view! {
         <section class="panel">
+            {move || feedback.get().map(|message| view! { <p role="status">{message}</p> })}
             <div class="panel-head">
                 <span class="kicker">{Panel::Train.number()}</span>
                 <h1>{move || sheet.get().title}</h1>
@@ -531,7 +560,7 @@ pub fn TrainPanel(locale: ReadSignal<Locale>) -> impl IntoView {
                                         {text.refresh}
                                     </button>
                                 </div>
-                                {checkpoints_view(checkpoints.get(), &text)}
+                                {checkpoints_view(checkpoints.get(), &record, &text, importing, feedback)}
                                 <div class="card-head">
                                     <h2>{text.logs}</h2>
                                 </div>
@@ -616,7 +645,7 @@ pub fn TrainPanel(locale: ReadSignal<Locale>) -> impl IntoView {
                                 <div class="card-head">
                                     <h2>{text.checkpoints}</h2>
                                 </div>
-                                {checkpoints_view(checkpoints, &text)}
+                                {checkpoints_view(checkpoints, &record, &text, importing, feedback)}
                                 <div class="card-head">
                                     <h2>{text.logs}</h2>
                                 </div>

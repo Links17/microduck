@@ -323,6 +323,22 @@ pub async fn model_import(
 }
 
 #[tauri::command]
+pub async fn training_import_checkpoint(
+    training: State<'_, TrainingState>,
+    models: State<'_, ModelState>,
+    id: String,
+    iteration: u32,
+) -> Result<ModelRecord, CommandError> {
+    let training = training.inner().clone();
+    let models = models.inner().clone();
+    blocking(move || {
+        let (path, task) = training.checkpoint(&id, iteration)?;
+        models.import_checkpoint(&path, task)
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn model_rename(
     state: State<'_, ModelState>,
     id: String,

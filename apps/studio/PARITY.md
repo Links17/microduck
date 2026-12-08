@@ -23,7 +23,7 @@
 | SSH remote training | `ssh_cloud_*`, `wonderduck_remote_job.py`; `studio-runtime/src/training.rs` | exact (system `ssh`, `BatchMode=yes`) |
 | Task registry (34 Microduck tasks) | `microduck_rl list-envs`; `parse_task_table` | exact (read dynamically) |
 | TensorBoard / W&B | AOT strings; `--agent.logger tensorboard` | approx (TensorBoard run directory; in-app curve parses rsl_rl output; W&B out) |
-| History, reward curves, checkpoints | `training_*`, `checkpoint_browser`; `src-tauri/src/training.rs` | exact (JSON history, parsed curve, `model_<n>.pt` scan) |
+| History, reward curves, checkpoints | `training_*`, `checkpoint_browser`; `src-tauri/src/training.rs` | exact (JSON history, parsed curve, `model_<n>.pt` scan; local live/history checkpoints import into the library with the run task; SSH lists iterations) |
 | Model library, import `.pt`/ONNX | `workbench_models`, `model_slots`; `studio-runtime/src/library.rs`, `ui/src/models.rs` | exact (SHA256 identity, JSON records) |
 | ONNX export | `microduck_rl scripts/export.py`; `Library::export` | exact (local or over SSH, `--checkpoint-file`, optional `--motion-file`) |
 | Official model download, W&B export | AOT strings | out |

@@ -78,6 +78,7 @@ pub fn run() {
             commands::training_job,
             commands::models_list,
             commands::model_import,
+            commands::training_import_checkpoint,
             commands::model_rename,
             commands::model_delete,
             commands::model_path,

@@ -63,6 +63,15 @@ impl ModelState {
         self.library.import(&path)
     }
 
+    pub fn import_checkpoint(&self, path: &std::path::Path, task: String) -> Result<ModelRecord> {
+        self.library.import_as(
+            path,
+            studio_runtime::ModelOrigin::Imported,
+            Some(path.to_string_lossy().into_owned()),
+            Some(task),
+        )
+    }
+
     pub fn rename(&self, id: &str, name: &str) -> Result<ModelRecord> {
         self.library.rename(id, name)
     }
