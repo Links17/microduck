@@ -30,7 +30,7 @@ async function run() {
       }
       window.__TAURI__={event:{listen:async()=>()=>{}},core:{invoke:async(command,args)=>{
         if(command==="product_thumbnail") return "data:image/png;base64,iVBORw0KGgo=";
-        if(command==="models_list") return [model, {...model,id:"two",kind:"onnx",name:"walking.onnx",file:"walking.onnx"}];
+        if(command==="models_list") return [model, {...model,id:"two",kind:"onnx",name:"walking.onnx",file:"walking.onnx",contract:{name:"legacy",observation:61,action:14,recurrent:false}}];
         if(command==="export_runtime_folder") return "/mac/runtimes";
         if(command==="model_choose_file") return "/custom/runtime";
         if(command==="export_runtime_progress") return 27;
@@ -42,10 +42,12 @@ async function run() {
           return "/custom/runtime/project";
         }
         if(command==="model_project_tasks") return args.project==="/custom/runtime/project" ? ["Walk","Mjlab-Velocity-Flat-Wonderduck"] : [];
-        if(command==="model_path") return model.source;
+        if(command==="model_path") return args.id==="two"?"/library/two.onnx":model.source;
         if(command==="viewer_defaults") return {project:"/project",models:[null,"/official/standing.onnx",null,null,null,null]};
         if(command==="models_resolve") return args.ids.map(id=>({kind:"onnx",path:"/library/"+id+".onnx"}));
-        if(command==="viewer_start") window.startedRequest=args.request;
+        if(command==="viewer_start") {window.startedRequest=args.request; return {pid:123,width:960,height:540,command:"viewer"};}
+        if(command==="viewer_status") return {running:true,pid:123,time:1,logs:[]};
+        if(command==="viewer_input") window.lastInput=args.request;
         return [];
       }}};
     });
@@ -121,6 +123,33 @@ async function run() {
     await detail.locator(".form-actions button.primary").click();
     await page.waitForFunction(()=>window.startedRequest?.slots.walking?.path==="/library/two.onnx");
     assert.equal(await page.evaluate(()=>window.startedRequest.slots.standing ?? null), null);
+    await page.reload();
+    await page.locator(".product-card").click();
+    await page.locator(".rail-item").nth(1).click();
+    await rows.last().click();
+    const settingsPanel=page.locator(".simulation-action-settings");
+    await settingsPanel.locator("summary").click();
+    await settingsPanel.locator("select").first().selectOption("4");
+    await settingsPanel.locator("button").click();
+    await detail.locator(".form-actions button.primary").click();
+    await page.waitForFunction(()=>window.startedRequest?.slots.kickLeft?.path==="/library/two.onnx");
+    await page.reload();
+    await page.locator(".product-card").click();
+    await page.locator(".rail-item").nth(1).click();
+    await rows.last().click();
+    await settingsPanel.locator("summary").click();
+    assert.equal(await settingsPanel.locator("select").first().inputValue(),"4");
+    await settingsPanel.locator("select").first().selectOption("custom");
+    await settingsPanel.locator("input").first().fill("翻滚");
+    await settingsPanel.locator("select").last().selectOption("hold");
+    await settingsPanel.locator("button").click();
+    await detail.locator(".form-actions button.primary").click();
+    await page.getByRole("button",{name:"翻滚",exact:true}).click();
+    await page.waitForFunction(()=>window.lastInput?.command==="action");
+    assert.deepEqual(await page.evaluate(()=>window.lastInput.args),["/library/two.onnx",0]);
+    await page.getByRole("button",{name:/退出动作|Exit action/}).click();
+    await page.waitForFunction(()=>window.lastInput?.command==="endAction");
+    console.log("Action replacement, persistence, custom trigger and exit passed.");
     console.log("Model record, source file details, rename and removal dialog passed.");
   } finally { if(browser) await browser.close(); server.close(); }
 }

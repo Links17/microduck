@@ -434,6 +434,9 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) ->
         spawn_local(async move {
             match api::model_delete(record.id.clone()).await {
                 Ok(()) => {
+                    if let Err(message) = crate::actions::remove(&record.id) {
+                        set_error.set(Some(message));
+                    }
                     set_selected.set(None);
                     set_dialog.set(None);
                     refresh();
@@ -685,6 +688,7 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) ->
                                         }>{move || locale.get().pick("复制路径","Copy path")}</button>
 
                                     </details>
+                                    {(!is_checkpoint).then(|| view!{<crate::actions::ActionSettings model=record.clone() locale=locale />})}
                                     <div class="form-actions">
                                         <button type="button" class="ghost" on:click=move |_| open(ModelDialog::Rename)>{text.rename}</button>
                                         <button type="button" class="ghost" on:click=move |_| open(ModelDialog::Remove)>{move || locale.get().pick("移除记录","Remove record")}</button>

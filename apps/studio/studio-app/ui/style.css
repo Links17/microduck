@@ -2279,6 +2279,20 @@ button:focus-visible {
   background: #fff;
   border-radius: 12px;
 }
+.custom-action-bar, .custom-action-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.custom-action-bar {
+  padding: 8px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.custom-action-buttons button {
+  white-space: nowrap;
+}
 .ctl-group {
   display: flex;
   flex-direction: column;

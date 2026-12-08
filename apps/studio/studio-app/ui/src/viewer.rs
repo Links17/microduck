@@ -443,27 +443,38 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
     let (onnx, set_onnx) = signal(vec![Option::<String>::None; 6]);
     let (official, set_official) = signal(vec![Option::<String>::None; 6]);
     let (checkpoint, set_checkpoint) = signal(Option::<String>::None);
+    let bindings = crate::actions::load();
+    let (custom, set_custom) = signal(Vec::<(String, String, Option<f64>)>::new());
     let initial = crate::panel::take_model();
+    let assigned = initial
+        .as_ref()
+        .and_then(|m| bindings.as_ref().ok()?.iter().find(|a| a.model == m.id))
+        .map(|a| a.binding.clone());
     let initial_task = StoredValue::new(
         initial
             .as_ref()
             .and_then(|m| m.task.clone().map(|task| (m.id.clone(), task))),
     );
     let auto_start = initial.as_ref().is_some_and(|m| m.kind == ModelKind::Onnx);
-    let standalone = initial
-        .as_ref()
-        .is_some_and(|m| m.kind == ModelKind::Onnx && m.slot.is_none() && m.task.is_none());
+    let standalone = assigned.is_none()
+        && initial
+            .as_ref()
+            .is_some_and(|m| m.kind == ModelKind::Onnx && m.slot.is_none() && m.task.is_none());
     if let Some(model) = initial {
         match model.kind {
             ModelKind::Checkpoint => {
                 set_mode.set(Mode::Checkpoint);
                 set_checkpoint.set(Some(model.id));
             }
+            ModelKind::Onnx if matches!(assigned, Some(crate::actions::Binding::Custom { .. })) => {
+            }
             ModelKind::Onnx => {
-                let index = model
-                    .slot
-                    .map(Slot::index)
-                    .unwrap_or_else(|| index_for_task(model.task.as_deref()));
+                let index = match assigned {
+                    Some(crate::actions::Binding::Slot(slot)) => Some(slot),
+                    _ => model.slot,
+                }
+                .map(Slot::index)
+                .unwrap_or_else(|| index_for_task(model.task.as_deref()));
                 set_onnx.update(|slots| slots[index] = Some(model.id));
             }
         }
@@ -508,12 +519,6 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
     let official_count =
         Memo::new(move |_| onnx.get().iter().filter(|slot| slot.is_none()).count());
     let local_count = Memo::new(move |_| onnx.get().iter().filter(|slot| slot.is_some()).count());
-
-    spawn_local(async move {
-        if let Ok(list) = api::models_list(None).await {
-            set_models.set(list);
-        }
-    });
 
     {
         let poll = set_interval(
@@ -760,6 +765,38 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
     };
 
     spawn_local(async move {
+        match (bindings, api::models_list(None).await) {
+            (Ok(bindings), Ok(list)) => {
+                let mut custom = Vec::new();
+                for a in bindings {
+                    if !list.iter().any(|m| m.id == a.model) {
+                        continue;
+                    }
+                    match a.binding {
+                        crate::actions::Binding::Slot(slot) => {
+                            if !standalone {
+                                set_onnx.update(|slots| {
+                                    slots[slot.index()].get_or_insert(a.model);
+                                });
+                            }
+                        }
+                        crate::actions::Binding::Custom { name, seconds } => {
+                            custom.push((a.model, name, seconds))
+                        }
+                    }
+                }
+                set_models.set(list);
+                set_custom.set(custom);
+            }
+            (Err(message), _) => {
+                set_error.set(Some(message));
+                return;
+            }
+            (_, Err(failure)) => {
+                set_error.set(Some(failure.coded()));
+                return;
+            }
+        }
         let found = match api::viewer_defaults().await {
             Ok(found) => found,
             Err(failure) => {
@@ -1273,6 +1310,22 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
                             </div>
                         </div>
 
+                            {move ||(!custom.get().is_empty()).then(||view!{
+                                <div class="custom-action-bar"><span class="ctl-label">{locale.get().pick("自定义动作","Custom actions")}</span><div class="custom-action-buttons">
+                                {custom.get().into_iter().map(|(id,name,seconds)|view!{
+                                    <button class="secondary" type="button" on:click=move |_|{
+                                        let id=id.clone();
+                                        spawn_local(async move {
+                                            match api::model_path(id).await {
+                                                Ok(path)=>send("action",vec![Value::String(path),json(seconds.unwrap_or(0.0))]),
+                                                Err(failure)=>set_error.set(Some(failure.coded())),
+                                            }
+                                        });
+                                    }>{name}</button>
+                                }).collect_view()}
+                                <button class="ghost" type="button" on:click=move |_|send("endAction",vec![])>{locale.get().pick("退出动作","Exit action")}</button>
+                                </div></div>
+                            })}
                         <div class="sim-log">
                             <div class="log-head">
                                 <h2>{text.sim_log}</h2>
@@ -1341,6 +1394,11 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
                             {move || if mode.get() == Mode::Onnx {
                                 let text = copy.get();
                                 view! {
+                                    {move ||(!custom.get().is_empty()).then(||view!{
+                                        <div class="custom-action-bar"><strong>{locale.get().pick("可在仿真中触发的动作","Actions available during simulation")}</strong>
+                                            <span>{custom.get().into_iter().map(|(_,name,_)|name).collect::<Vec<_>>().join(" · ")}</span>
+                                        </div>
+                                    })}
                                     <div class="slot-grid">
                                         {Slot::ALL.into_iter().map(|slot| {
                                             let index = slot.index();

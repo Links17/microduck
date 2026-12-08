@@ -878,7 +878,10 @@ fn command_line(input: &ViewerInput) -> Result<String> {
         "drive" => input.args.len() == 3 && input.args.iter().all(serde_json::Value::is_number),
         "speed" => input.args.len() == 1 && input.args[0].is_number(),
         "push" => input.args.len() == 4 && input.args.iter().all(serde_json::Value::is_number),
-        "reset" | "poseReset" => input.args.is_empty(),
+        "action" => matches!(input.args.as_slice(), [serde_json::Value::String(path), duration]
+            if Path::new(path).is_absolute() && Path::new(path).extension().is_some_and(|e|e.eq_ignore_ascii_case("onnx"))
+            && duration.as_f64().is_some_and(|s|s==0.0 || (0.05..=600.0).contains(&s))),
+        "endAction" | "reset" | "poseReset" => input.args.is_empty(),
         "pose" => {
             matches!(input.args.as_slice(), [serde_json::Value::String(_), value] if value.is_number())
         }

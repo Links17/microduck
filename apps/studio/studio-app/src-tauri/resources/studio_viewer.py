@@ -184,6 +184,14 @@ class OffscreenViewer:
         if command == "drive":
             forward, turn, lateral = args
             policy.set_vel_cmd(forward * 0.3, lateral * 0.3, float(turn))
+        elif command == "action":
+            self.start_action(*args)
+        elif command == "endAction":
+            if getattr(policy, "current_policy", None) == "custom" and hasattr(policy, "policies"):
+                policy._return_to_base("custom")
+            elif getattr(policy, "behavior_mode", None) == "custom":
+                policy.behavior_time_left = 0
+                policy.update_behavior(0)
         elif command == "speed":
             self.speed = max(0.05, float(args[0]))
         elif command == "push":
@@ -205,6 +213,29 @@ class OffscreenViewer:
             policy._update_command()
         elif command == "colorway" and callable(getattr(policy, "set_colorway", None)):
             policy.set_colorway(args[0])
+
+    def start_action(self, path, seconds):
+        import onnxruntime as ort
+
+        policy = self.policy
+        try:
+            if not getattr(policy, "new_cmd_obs", False) or not hasattr(policy, "trigger_behavior"):
+                raise ValueError("the runtime requires unified observations and behavior support")
+            if hasattr(policy, "policies"):
+                policy.start_custom_policy(path, seconds)
+                return
+            if policy.behavior_mode is not None:
+                raise ValueError("exit the current action first")
+            session = ort.InferenceSession(path, providers=["CPUExecutionProvider"])
+            inputs, outputs = session.get_inputs(), session.get_outputs()
+            if (len(inputs) != 1 or len(outputs) != 1 or inputs[0].shape[-1] != 61
+                    or outputs[0].shape[-1] != 14 or policy.n_joints != 14):
+                raise ValueError("custom actions require a compatible 61-to-14 policy")
+            policy.behavior_sessions["custom"] = session
+            policy.behavior_durations["custom"] = seconds or float("inf")
+            policy.trigger_behavior("custom")
+        except Exception as error:
+            print(f"Custom action failed: {error}", flush=True)
 
     def adjust_pose(self, axis, direction):
         policy = self.policy
@@ -443,11 +474,46 @@ def main():
         def __init__(self, *args, **kwargs):
             global latest_policy
             super().__init__(*args, **kwargs)
+            self.studio_action_scale = kwargs.get("action_scale")
             latest_policy = self
             if active_viewer is not None:
                 active_viewer.policy = self
             if colorway and callable(getattr(self, "set_colorway", None)):
                 self.set_colorway(colorway)
+
+        def start_custom_policy(self, path, seconds):
+            if not self._can_start("custom"):
+                return
+            action = viewer.OnnxPolicy(path, "custom")
+            if action.width != 61 or action.recurrent:
+                raise ValueError("custom actions require a 61-input feedforward ONNX")
+            _, _, names, _ = viewer.home()
+            action.bind(names, self.default_pose, self.studio_action_scale,
+                        calibrated=self.actuator is not None)
+            self.policies["custom"] = action
+            self.vel_cmd.fill(0)
+            self._select("custom")
+            self.behavior_time_left = seconds or float("inf")
+            print("custom: started", flush=True)
+
+        def _can_start(self, slot):
+            if self.current_policy == "custom":
+                print("Exit the current action first", flush=True)
+                return False
+            return super()._can_start(slot)
+
+        def _update_command(self):
+            super()._update_command()
+            if getattr(self, "current_policy", None) == "custom":
+                self.command.fill(0)
+
+        def tick(self, *, enabled=True):
+            result = super().tick(enabled=enabled)
+            if self.current_policy == "custom" and enabled:
+                self.behavior_time_left -= viewer.CONTROL_DT
+                if self.behavior_time_left <= 0:
+                    self._return_to_base("custom")
+            return result
 
     viewer.PolicyInference = StudioPolicy
 
