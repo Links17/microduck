@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::json;
 use studio_core::model;
 use studio_core::{Error, ErrorCode};
@@ -577,32 +577,20 @@ pub async fn viewer_status(state: State<'_, ViewerState>) -> Result<ViewerStatus
     blocking(move || state.status()).await
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CameraArgs {
-    pub input: CameraInput,
-}
-
 #[tauri::command]
 pub async fn viewer_camera(
     state: State<'_, ViewerState>,
-    request: CameraArgs,
+    request: CameraInput,
 ) -> Result<(), CommandError> {
     let state = state.inner().clone();
-    blocking(move || state.camera(request.input)).await
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ViewerInputArgs {
-    pub input: ViewerInput,
+    blocking(move || state.camera(request)).await
 }
 
 #[tauri::command]
 pub async fn viewer_input(
     state: State<'_, ViewerState>,
-    request: ViewerInputArgs,
+    request: ViewerInput,
 ) -> Result<(), CommandError> {
     let state = state.inner().clone();
-    blocking(move || state.input(request.input)).await
+    blocking(move || state.input(request)).await
 }
