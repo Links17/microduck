@@ -528,14 +528,13 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) ->
                 _=>None,
             }}
                 {move || (dialog.get()==Some(ModelDialog::Import)).then(|| view! {
-                    <div class="modal-backdrop model-backdrop"><div role="dialog" aria-modal="true" aria-label=move || copy.get().import_title class="modal-panel model-dialog">
-                        <button type="button" class="modal-close" aria-label=move || copy.get().cancel on:click=move |_| set_dialog.set(None)>"×"</button>
+                    <div class="modal-backdrop model-backdrop"><div role="dialog" aria-modal="true" aria-label=move || copy.get().import_title class="modal-panel model-dialog model-import-dialog">
                         <h2>{move || copy.get().import_title}</h2>
                         <form on:submit=move |event: leptos::ev::SubmitEvent| {
                             event.prevent_default();
                             import(());
                         }>
-                            <label class="field"><span>{move || copy.get().name}</span>
+                            <label class="field"><span>{move || locale.get().pick("模型名称","Model name")}</span>
                                 <input prop:value=move || import_name.get() placeholder=move || locale.get().pick("留空使用文件名", "Leave blank to use the filename") on:input=move |ev| set_import_name.set(event_target_value(&ev)) />
                             </label>
                             <label class="field"><span>{move || locale.get().pick("模型槽位", "Model slot")}</span>
@@ -544,19 +543,19 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) ->
                                     {ModelSlot::ALL.into_iter().map(|s| view! { <option value=s.index().to_string()>{move || s.name(&catalog(locale.get()).simulate)}</option> }).collect_view()}
                                 </select>
                             </label>
-                            <div class="field-row">
+                            <div class="model-file-picker">
                                 <label class="field">
-                                    <span>{move || copy.get().path}</span>
+                                    <span>{move || locale.get().pick("本地模型文件路径","Local model file path")}</span>
                                     <input
                                         type="text"
                                         prop:value=move || import_path.get()
-                                        placeholder=move || copy.get().path_hint
+                                        placeholder=move || locale.get().pick("选择 .pt 或 .onnx 文件","Choose a .pt or .onnx file")
                                         on:input=move |event| set_import_path.set(event_target_value(&event))
                                     />
                                 </label>
-                                <button type="button" class="ghost" on:click=move |_| browse(ModelFileChoice::Import,set_import_path)>{move || locale.get().pick("浏览","Browse")}</button>
+                                <button type="button" class="folder-picker" aria-label=move || locale.get().pick("浏览","Browse") on:click=move |_| browse(ModelFileChoice::Import,set_import_path)>{folder_icon()}</button>
                             </div>
-                            <button type="button" class="ghost" on:click=move |_| {
+                            <button type="button" class="copy-model-path" on:click=move |_| {
                                 let path = import_path.get();
                                 if let Some(w) = web_sys::window() { spawn_local(async move {
                                     if wasm_bindgen_futures::JsFuture::from(w.navigator().clipboard().write_text(&path)).await.is_err() {
@@ -564,6 +563,7 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) ->
                                     }
                                 }); }
                             }>{move || locale.get().pick("复制输入路径","Copy input path")}</button>
+                            <p class="model-trust-note">{move || locale.get().pick("请导入可信文件，并保留模型目录及关联文件。","Import trusted files and keep the model directory and associated files.")}</p>
                             <div class="form-actions"><button type="button" class="ghost" on:click=move |_| set_dialog.set(None)>{move || copy.get().cancel}</button>
                                 <button type="submit" class="primary" disabled=move || busy.get()>
                                     {move || if busy.get() { copy.get().importing } else { copy.get().import }}
@@ -787,4 +787,8 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) ->
                 })}
             </section>
         }
+}
+
+fn folder_icon() -> impl IntoView {
+    view! { <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19V5h6l2 3h9v3M3 19l4-8h15l-4 8Z"/></svg> }
 }
