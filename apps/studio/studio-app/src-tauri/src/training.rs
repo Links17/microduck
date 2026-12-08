@@ -266,10 +266,14 @@ impl TrainingState {
         })
     }
 
-    pub fn checkpoint(&self, id: &str, iteration: u32) -> Result<(PathBuf, String)> {
+    pub fn checkpoint(
+        &self,
+        id: &str,
+        iteration: u32,
+    ) -> Result<(studio_runtime::training::TrainingCheckpoint, String)> {
         identifier(id)?;
         let record = read_record(&self.record_path(id))?;
-        let path = studio_runtime::training::local_checkpoint(
+        let path = studio_runtime::training::training_checkpoint(
             &record.target,
             &record.run_name,
             iteration,

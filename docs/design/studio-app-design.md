@@ -277,9 +277,9 @@ at a time. History is one JSON record per job under the platform data directory
 start and again at stop; a record still marked running when this process does not
 own it is shown as interrupted. Checkpoints are the `model_<iteration>.pt` files
 in the newest run directory; over SSH that scan is an explicit request, not part
-of the one-second poll. In a local run, the live and history views can import
+of the one-second poll. For local and SSH jobs, the live and history views can import
 a listed checkpoint into the model library. The shell resolves its iteration
-against the saved job and passes the task and source path to the library.
+against the saved job and passes the task and source path to the library. SSH transfers stream into a temporary directory that is removed after import.
 
 ## Models and deployment
 

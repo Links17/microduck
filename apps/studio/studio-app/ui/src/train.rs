@@ -154,9 +154,6 @@ fn checkpoints_view(
                 .into_iter()
                 .map(|iteration| {
                     let name = format!("model_{iteration}.pt");
-                    if matches!(record.target, TrainingTarget::Ssh { .. }) {
-                        return view! { <span class="chip static">{name}</span> }.into_any();
-                    }
                     let id = record.id.clone();
                     let saved = text.saved_checkpoint;
                     view! { <button type="button" class="chip" disabled=move || busy.get() on:click=move |_| {

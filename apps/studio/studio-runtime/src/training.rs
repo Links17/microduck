@@ -293,41 +293,53 @@ fn runs_root(target: &TrainingTarget) -> String {
 
 /// The checkpoint iterations of the newest run directory ending in `run_name`.
 pub fn list_checkpoints(target: &TrainingTarget, run_name: &str) -> Result<Vec<u32>> {
-    let entries = match target {
-        TrainingTarget::Local { .. } => {
-            let runs = runs_root(target);
-            let root = Path::new(&runs);
-            let Some(run) = newest_run(root, run_name) else {
-                return Ok(Vec::new());
-            };
-            entries_of(&run)
-        }
-        TrainingTarget::Ssh { host, .. } => {
-            let listing = ssh_listing(host, &runs_root(target))?;
-            let Some(run) = newest_run_named(&listing, run_name) else {
-                return Ok(Vec::new());
-            };
-            ssh_listing(host, &format!("{}/{}", runs_root(target), run))?
-        }
+    let Some((_, entries)) = checkpoint_entries(target, run_name)? else {
+        return Ok(Vec::new());
     };
     Ok(entries
-        .into_iter()
-        .filter_map(|entry| checkpoint_iteration(&entry))
+        .iter()
+        .filter_map(|entry| checkpoint_iteration(entry))
         .collect())
 }
 
-/// Resolve a listed local iteration using the same run and filename rules as discovery.
-pub fn local_checkpoint(
+fn checkpoint_entries(
+    target: &TrainingTarget,
+    run_name: &str,
+) -> Result<Option<(PathBuf, Vec<String>)>> {
+    let root = runs_root(target);
+    match target {
+        TrainingTarget::Local { .. } => Ok(newest_run(Path::new(&root), run_name).map(|run| {
+            let entries = entries_of(&run);
+            (run, entries)
+        })),
+        TrainingTarget::Ssh { host, .. } => {
+            host_name(host)?;
+            let dirs = ssh_listing(host, &root, "-d")?;
+            let Some(name) = newest_run_named(&dirs, run_name) else {
+                return Ok(None);
+            };
+            let run = Path::new(&root).join(name);
+            let entries = ssh_listing(host, &run.to_string_lossy(), "-f")?;
+            Ok(Some((run, entries)))
+        }
+    }
+}
+
+/// Keeps a downloaded checkpoint alive until the model library finishes importing it.
+pub struct TrainingCheckpoint {
+    pub path: PathBuf,
+    pub source: String,
+    _temporary: Option<tempfile::TempDir>,
+}
+
+pub fn training_checkpoint(
     target: &TrainingTarget,
     run_name: &str,
     iteration: u32,
-) -> Result<PathBuf> {
-    if !matches!(target, TrainingTarget::Local { .. }) {
-        return Err(job_error("checkpoint import requires a local training run"));
-    }
-    let run = newest_run(Path::new(&runs_root(target)), run_name)
+) -> Result<TrainingCheckpoint> {
+    let (run, entries) = checkpoint_entries(target, run_name)?
         .ok_or_else(|| job_error("training run directory not found"))?;
-    let mut matches = entries_of(&run)
+    let mut matches = entries
         .into_iter()
         .filter(|name| checkpoint_iteration(name) == Some(iteration));
     let file = matches
@@ -336,7 +348,39 @@ pub fn local_checkpoint(
     if matches.next().is_some() {
         return Err(job_error("multiple checkpoint files have this iteration"));
     }
-    Ok(run.join(file))
+    let source = run.join(&file);
+    match target {
+        TrainingTarget::Local { .. } => Ok(TrainingCheckpoint {
+            source: source.display().to_string(),
+            path: source,
+            _temporary: None,
+        }),
+        TrainingTarget::Ssh { host, .. } => {
+            let temporary = tempfile::tempdir().map_err(|error| job_error(error.to_string()))?;
+            let path = temporary.path().join(file);
+            let output =
+                std::fs::File::create(&path).map_err(|error| job_error(error.to_string()))?;
+            let remote = quote(&source.to_string_lossy());
+            let result = ssh_command(host)
+                .arg(format!(
+                    "test -f {remote} && test ! -L {remote} && cat < {remote}"
+                ))
+                .stdout(output)
+                .output()
+                .map_err(|error| job_error(error.to_string()))?;
+            if !result.status.success() {
+                return Err(job_error(format!(
+                    "checkpoint transfer failed ({})",
+                    result.status
+                )));
+            }
+            Ok(TrainingCheckpoint {
+                path,
+                source: format!("{host}:{}", source.display()),
+                _temporary: Some(temporary),
+            })
+        }
+    }
 }
 
 fn newest_run(root: &Path, run_name: &str) -> Option<PathBuf> {
@@ -374,10 +418,15 @@ fn entries_of(directory: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn ssh_listing(host: &str, directory: &str) -> Result<Vec<String>> {
-    let output = Command::new("ssh")
-        .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", host, "--"])
-        .arg(format!("cd {} && ls -1", quote(directory)))
+fn ssh_command(host: &str) -> Command {
+    let mut cmd = Command::new("ssh");
+    cmd.args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "--", host]);
+    cmd
+}
+
+fn ssh_listing(host: &str, directory: &str, file_test: &str) -> Result<Vec<String>> {
+    let output = ssh_command(host)
+        .arg(format!(r#"cd {} && for f in *; do if test {file_test} "$f" && test ! -L "$f"; then printf '%s\n' "$f"; fi; done"#, quote(directory)))
         .output()
         .map_err(|error| job_error(format!("listing {directory} over ssh: {error}")))?;
     if !output.status.success() {
@@ -873,14 +922,61 @@ Mean reward: 3.5";
         checkpoints.sort_unstable();
         assert_eq!(checkpoints, [25, 100]);
         assert_eq!(
-            local_checkpoint(&target, "studio-job-1", 25).unwrap(),
+            training_checkpoint(&target, "studio-job-1", 25)
+                .unwrap()
+                .path,
             newer.join("model_25.pt")
         );
-        assert!(local_checkpoint(&target, "studio-job-1", 42).is_err());
+        assert!(training_checkpoint(&target, "studio-job-1", 42).is_err());
         assert_eq!(
             list_checkpoints(&target, "absent").unwrap(),
             Vec::<u32>::new()
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn remote_checkpoint_is_copied_from_the_selected_run() {
+        use std::os::unix::fs::PermissionsExt;
+        const CASE: &str = "STUDIO_CHECKPOINT_TRANSPORT_FIXTURE";
+        if let Some(root) = std::env::var_os(CASE) {
+            let root = PathBuf::from(root);
+            let target = TrainingTarget::Ssh {
+                host: "fixture".into(),
+                root: root.display().to_string(),
+            };
+            let checkpoint = training_checkpoint(&target, "run", 3).unwrap();
+            assert_eq!(std::fs::read(&checkpoint.path).unwrap(), b"remote weights");
+            return;
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("repo with ' quote");
+        let run = root.join("logs/rsl_rl/studio/date_run");
+        std::fs::create_dir_all(&run).unwrap();
+        std::fs::write(run.join("model_3.pt"), b"remote weights").unwrap();
+        let ssh = directory.path().join("ssh");
+        std::fs::write(
+            &ssh,
+            r#"#!/bin/sh
+for arg do script=$arg; done
+exec /bin/sh -c "$script"
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "training::tests::remote_checkpoint_is_copied_from_the_selected_run",
+            ])
+            .env(CASE, root)
+            .env(
+                "PATH",
+                format!("{}:/usr/bin:/bin", directory.path().display()),
+            )
+            .status()
+            .unwrap();
+        assert!(status.success());
     }
 
     /// The registry parser against the real checkout, not a hand-written table.

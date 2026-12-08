@@ -63,11 +63,15 @@ impl ModelState {
         self.library.import(&path)
     }
 
-    pub fn import_checkpoint(&self, path: &std::path::Path, task: String) -> Result<ModelRecord> {
+    pub fn import_checkpoint(
+        &self,
+        checkpoint: &studio_runtime::training::TrainingCheckpoint,
+        task: String,
+    ) -> Result<ModelRecord> {
         self.library.import_as(
-            path,
+            &checkpoint.path,
             studio_runtime::ModelOrigin::Imported,
-            Some(path.to_string_lossy().into_owned()),
+            Some(checkpoint.source.clone()),
             Some(task),
         )
     }
