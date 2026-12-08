@@ -15,6 +15,7 @@ use crate::api::{
 };
 use crate::copy::{SimulateText, catalog};
 use crate::panel::Panel;
+use crate::viewer::SimViewer;
 
 fn blank(value: String) -> Option<String> {
     let value = value.trim().to_owned();
@@ -199,13 +200,16 @@ pub fn SimulatePanel(
                 <p class="summary">{move || sheet.get().summary}</p>
             </div>
 
+            <SimViewer locale=locale rl_root=rl_root set_rl_root=set_rl_root />
+
             <div class="connect-grid">
                 <form class="card connect-form" on:submit=move |event: leptos::ev::SubmitEvent| {
                     event.prevent_default();
                     start(());
                 }>
                     <div class="card-head">
-                        <h2>{move || copy.get().runtime}</h2>
+                        <h2>{move || copy.get().twin}</h2>
+                        <p class="note">{move || copy.get().twin_hint}</p>
                     </div>
                     <div class="fields">
                         <label class="field">

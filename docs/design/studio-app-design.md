@@ -150,14 +150,26 @@ resume point, not an installed artifact.
 
 ## Simulation
 
-The studio orchestrates the existing twin; it does not reimplement MuJoCo.
-`infer_policy.py` is the policy rehearsal reference, and `duck-body` +
-`robotd --sim` is the deploy-verification twin
-([`simulation.md`](simulation.md) owns the seam). WebGPU/`wgpu` is the display
-path, not a physics engine. A Rust scene renderer is post-v1 and must be
-validated against `infer_policy.py --save-csv`.
+The studio orchestrates Python MuJoCo; it does not reimplement physics or
+rendering. Two entry points share the twin
+([`simulation.md`](simulation.md) owns the seam).
 
-`studio-runtime::Simulation` starts the two halves in the order that matters:
+The **policy viewport** in the Simulate panel runs `infer_policy.py` under
+`src-tauri/resources/studio_viewer.py`. The bridge replaces
+`mujoco.viewer.launch_passive` with an offscreen `mujoco.Renderer` and replaces
+the terminal input with a JSON-line reader on the child's stdin. Frames travel
+to the app as top-down RGBA8 over a loopback TCP socket the Rust side opens
+before the child starts; the request for each frame is six doubles (orbit,
+pan, zoom, reset). Driving, speed, pause, push, pose, reset and colourway are
+commands on the same channel. A window that closes mid-stream is a normal end,
+not a crash. A `.pt` checkpoint is exported first with
+`scripts/export.py <task> --checkpoint-file … --onnx-file …`; the export is
+reused while it is newer than the checkpoint. A Rust scene renderer is post-v1
+and must be validated against `infer_policy.py --save-csv`.
+
+The **deploy-verification twin** is `duck-body` + `robotd --sim`.
+
+`studio-runtime::Simulation` starts the twin's two halves in the order that matters:
 the MuJoCo body first, then the daemon, both supervised. It reserves the body
 port, substitutes it into `robotd --sim 127.0.0.1:<port>`, and waits for the
 daemon's Unix socket. A failure on either half stops both, and the body's port
@@ -180,8 +192,9 @@ The **CSV recorder** follows the session's `robot.state` watch, so it records
 the same snapshots the UI shows and stops when the session is replaced. Its
 schema is fixed at 50 columns — time, policy, loop, movement, safety, gravity,
 odometry, fifteen joints and fifteen targets — and missing facts are blank, not
-shifted. `stop_recording` flushes and reports the row count. NPZ input and
-checkpoint simulation remain on the milestone list.
+shifted. `stop_recording` flushes and reports the row count. A motion `.npz`
+travels through ONNX export as `--motion-file` for tracking tasks; it is not a
+simulation command. Custom scenes are `.xml` and are passed as `--scene`.
 
 ## Training
 
@@ -255,6 +268,12 @@ is no signing scheme: provenance, revision, commit and hash are shown, and the
 person confirms.
 
 ## Local profile and environment check
+
+The window uses a macOS overlay title bar (`titleBarStyle: Overlay`,
+`hiddenTitle`): the topbar is a drag region and leaves room for the native
+traffic lights. Before the workbench, the product-selection screen presents one
+Microduck card; entering the workbench, and the topbar's back chip, move between
+the two without recreating the shell.
 
 The title bar carries a name kept in `<data>/profile.json` and nothing else: no
 account, no token, no network. Saving an empty name returns the shell to a

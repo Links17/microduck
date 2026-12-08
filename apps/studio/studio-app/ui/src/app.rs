@@ -14,12 +14,14 @@ use crate::copy::catalog;
 use crate::deploy::DeployPanel;
 use crate::models::ModelsPanel;
 use crate::panel::Panel;
+use crate::product::ProductSelect;
 use crate::simulate::SimulatePanel;
 use crate::theme::Theme;
 use crate::train::TrainPanel;
 
 #[component]
 pub fn App() -> impl IntoView {
+    let (entered, set_entered) = signal(false);
     let (panel, set_panel) = signal(Panel::Connect);
     let (locale, set_locale) = signal(Locale::default());
     let (theme, set_theme) = signal(Theme::default());
@@ -75,7 +77,19 @@ pub fn App() -> impl IntoView {
 
     view! {
         <div class="studio" class:dark=move || theme.get() == Theme::Dark>
-            <header class="topbar">
+            {move || if !entered.get() {
+                view! {
+                    <ProductSelect
+                        locale=locale
+                        set_locale=set_locale
+                        theme=theme
+                        set_theme=set_theme
+                        set_entered=set_entered
+                    />
+                }.into_any()
+            } else {
+                view! {
+            <header class="topbar" attr:data-tauri-drag-region="">
                 <div class="brand">
                     <span class="brand-mark" aria-hidden="true">"M"</span>
                     <span class="brand-copy">
@@ -85,6 +99,10 @@ pub fn App() -> impl IntoView {
                 </div>
 
                 <div class="topbar-actions">
+                    <button type="button" class="chip" on:click=move |_| set_entered.set(false)>
+                        <span aria-hidden="true">"←"</span>
+                        {move || catalog(locale.get()).products.back}
+                    </button>
                     <div class="account">
                         <button
                             type="button"
@@ -231,6 +249,8 @@ pub fn App() -> impl IntoView {
                     }}
                 </main>
             </div>
+                }.into_any()
+            }}
         </div>
     }
 }

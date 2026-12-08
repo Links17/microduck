@@ -14,6 +14,7 @@ mod recording;
 mod session;
 mod simulation;
 mod training;
+mod viewer;
 mod workspace;
 
 pub use environment::{EnvironmentFact, EnvironmentItem, EnvironmentRequest};
@@ -30,6 +31,7 @@ pub use training::{
     JobView, TrainingPhase, TrainingRecord, TrainingRequest, TrainingState, TrainingStatus,
     TrainingView,
 };
+pub use viewer::{CameraInput, ViewerFacts, ViewerInput, ViewerRequest, ViewerState, ViewerStatus};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -42,6 +44,7 @@ pub fn run() {
         .manage(TrainingState::new())
         .manage(ModelState::new())
         .manage(ProfileState::new())
+        .manage(ViewerState::new())
         .invoke_handler(tauri::generate_handler![
             commands::connect,
             commands::disconnect,
@@ -56,6 +59,11 @@ pub fn run() {
             commands::sim_start,
             commands::sim_stop,
             commands::sim_status,
+            commands::viewer_start,
+            commands::viewer_stop,
+            commands::viewer_status,
+            commands::viewer_camera,
+            commands::viewer_input,
             commands::inspect_model,
             commands::start_recording,
             commands::stop_recording,

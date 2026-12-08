@@ -86,6 +86,9 @@ pub struct ExportRequest {
     pub task: String,
     /// The checkpoint path as the target machine sees it.
     pub checkpoint: String,
+    /// A motion `.npz` for tracking tasks, as the target machine sees it.
+    #[serde(default)]
+    pub motion_file: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -278,7 +281,13 @@ impl Library {
             TrainingTarget::Local { .. } => local.to_string_lossy().into_owned(),
             TrainingTarget::Ssh { root, .. } => format!("{root}/.studio-export/{name}"),
         };
-        let spec = export_command(&request.target, &request.task, &request.checkpoint, &output)?;
+        let spec = export_command(
+            &request.target,
+            &request.task,
+            &request.checkpoint,
+            &output,
+            request.motion_file.as_deref(),
+        )?;
         run_once(&spec, ErrorCode::ModelExport)?;
         if let TrainingTarget::Ssh { host, .. } = &request.target {
             fetch_remote(host, &output, &local)?;
@@ -352,6 +361,7 @@ pub fn export_command(
     task: &str,
     checkpoint: &str,
     output: &str,
+    motion_file: Option<&str>,
 ) -> Result<LaunchSpec> {
     identifier("task", task)?;
     if checkpoint.trim().is_empty() || output.trim().is_empty() {
@@ -360,8 +370,8 @@ pub fn export_command(
         ));
     }
     match target {
-        TrainingTarget::Local { uv, root } => Ok(LaunchSpec::new(uv.clone())
-            .args([
+        TrainingTarget::Local { uv, root } => {
+            let mut args: Vec<String> = [
                 "run".to_owned(),
                 "scripts/export.py".to_owned(),
                 task.to_owned(),
@@ -369,25 +379,36 @@ pub fn export_command(
                 checkpoint.to_owned(),
                 "--onnx-file".to_owned(),
                 output.to_owned(),
-            ])
-            .cwd(root)),
+            ]
+            .into();
+            if let Some(motion_file) = motion_file.filter(|path| !path.trim().is_empty()) {
+                args.push("--motion-file".to_owned());
+                args.push(motion_file.to_owned());
+            }
+            Ok(LaunchSpec::new(uv.clone()).args(args).cwd(root))
+        }
         TrainingTarget::Ssh { host, root } => {
+            let mut tokens = vec![
+                "scripts/export.py",
+                task,
+                "--checkpoint-file",
+                checkpoint,
+                "--onnx-file",
+                output,
+            ];
+            if let Some(motion_file) = motion_file.filter(|path| !path.trim().is_empty()) {
+                tokens.push("--motion-file");
+                tokens.push(motion_file);
+            }
             let remote = format!(
                 "mkdir -p {dir} && cd {root} && uv run {args}",
                 dir = quote(&format!("{root}/.studio-export")),
                 root = quote(root),
-                args = [
-                    "scripts/export.py",
-                    task,
-                    "--checkpoint-file",
-                    checkpoint,
-                    "--onnx-file",
-                    output,
-                ]
-                .iter()
-                .map(|token| quote(token))
-                .collect::<Vec<_>>()
-                .join(" "),
+                args = tokens
+                    .iter()
+                    .map(|token| quote(token))
+                    .collect::<Vec<_>>()
+                    .join(" "),
             );
             Ok(LaunchSpec::new("ssh")
                 .arg("-o")
@@ -735,6 +756,7 @@ mod tests {
             "Mjlab-Velocity-Flat-MicroDuck",
             "/repo/logs/model_300.pt",
             "/tmp/out.onnx",
+            None,
         )
         .unwrap();
         assert_eq!(spec.program, PathBuf::from("uv"));
@@ -742,6 +764,23 @@ mod tests {
         assert_eq!(&spec.args[..2], ["run", "scripts/export.py"]);
         assert!(spec.args.contains(&"--checkpoint-file".to_owned()));
         assert!(spec.args.contains(&"/tmp/out.onnx".to_owned()));
+    }
+
+    #[test]
+    fn a_tracking_export_names_the_motion_file() {
+        let spec = export_command(
+            &TrainingTarget::Local {
+                uv: "uv".to_owned(),
+                root: "/repo".to_owned(),
+            },
+            "tracking",
+            "/repo/logs/model_300.pt",
+            "/tmp/out.onnx",
+            Some("/repo/motion.npz"),
+        )
+        .unwrap();
+        assert!(spec.args.contains(&"--motion-file".to_owned()));
+        assert!(spec.args.contains(&"/repo/motion.npz".to_owned()));
     }
 
     #[test]
@@ -754,6 +793,7 @@ mod tests {
             "task",
             "/home/duck/repo/model_1.pt",
             "/home/duck/repo/.studio-export/x.onnx",
+            None,
         )
         .unwrap();
         assert_eq!(spec.program, PathBuf::from("ssh"));
@@ -841,6 +881,7 @@ cp "{source}" "$out"
                 },
                 task: "Mjlab-Velocity-Flat-MicroDuck".to_owned(),
                 checkpoint: "/repo/model_300.pt".to_owned(),
+                motion_file: None,
             })
             .unwrap();
         assert_eq!(record.origin, ModelOrigin::Exported);

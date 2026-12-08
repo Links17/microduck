@@ -20,6 +20,8 @@ mod models;
 #[cfg(target_arch = "wasm32")]
 mod panel;
 #[cfg(target_arch = "wasm32")]
+mod product;
+#[cfg(target_arch = "wasm32")]
 mod simulate;
 #[cfg(target_arch = "wasm32")]
 mod tauri;
@@ -28,10 +30,24 @@ mod theme;
 #[cfg(target_arch = "wasm32")]
 mod train;
 #[cfg(target_arch = "wasm32")]
+mod viewer;
+#[cfg(target_arch = "wasm32")]
 mod widgets;
 
 #[cfg(target_arch = "wasm32")]
 fn main() {
+    let window = web_sys::window();
+    let macos = window
+        .as_ref()
+        .and_then(|window| window.navigator().user_agent().ok())
+        .is_some_and(|agent| agent.contains("Macintosh"));
+    if macos
+        && let Some(root) = window
+            .and_then(|window| window.document())
+            .and_then(|document| document.document_element())
+    {
+        let _ = root.class_list().add_1("macos");
+    }
     leptos::mount::mount_to_body(app::App);
 }
 

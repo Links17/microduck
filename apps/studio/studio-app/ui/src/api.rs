@@ -199,6 +199,75 @@ pub struct SimStatus {
     pub logs: SimLogs,
 }
 
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ViewerRequest {
+    pub rl_root: String,
+    pub walking: Option<String>,
+    pub standing: Option<String>,
+    #[serde(default)]
+    pub checkpoint: Option<String>,
+    #[serde(default)]
+    pub task: Option<String>,
+    pub scene: Option<String>,
+    pub save_csv: Option<String>,
+    pub record_seconds: Option<u64>,
+    pub colorway: Option<String>,
+    pub lin_vel_x: Option<f64>,
+    pub lin_vel_y: Option<f64>,
+    pub ang_vel_z: Option<f64>,
+    pub new_cmd_obs: bool,
+    pub no_bam: bool,
+    pub python: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ViewerFacts {
+    pub pid: u32,
+    pub width: u32,
+    pub height: u32,
+    pub command: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ViewerStatus {
+    pub running: bool,
+    pub pid: Option<u32>,
+    pub time: f64,
+    pub logs: Vec<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CameraInput {
+    pub orbit_x: f64,
+    pub orbit_y: f64,
+    pub pan_x: f64,
+    pub pan_y: f64,
+    pub zoom: f64,
+    pub reset: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ViewerInput {
+    pub command: String,
+    pub args: Vec<serde_json::Value>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FramePayload {
+    pub seq: u64,
+    pub width: u32,
+    pub height: u32,
+    pub time: f64,
+    pub jpeg: String,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelShape {
@@ -551,6 +620,8 @@ pub struct ExportRequest {
     pub target: TrainingTarget,
     pub task: String,
     pub checkpoint: String,
+    #[serde(default)]
+    pub motion_file: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -705,4 +776,46 @@ pub async fn profile_get() -> Result<Profile, UiError> {
 
 pub async fn profile_save(name: String) -> Result<Profile, UiError> {
     invoke("profile_save", ProfileSaveArgs { name }).await
+}
+
+#[derive(Serialize)]
+struct ViewerStartArgs {
+    request: ViewerRequest,
+}
+
+pub async fn viewer_start(request: ViewerRequest) -> Result<ViewerFacts, UiError> {
+    invoke("viewer_start", ViewerStartArgs { request }).await
+}
+
+pub async fn viewer_stop() -> Result<(), UiError> {
+    invoke_no_args("viewer_stop").await
+}
+
+pub async fn viewer_status() -> Result<ViewerStatus, UiError> {
+    invoke_no_args("viewer_status").await
+}
+
+#[derive(Serialize)]
+struct CameraArgs {
+    input: CameraInput,
+}
+
+pub async fn viewer_camera(input: CameraInput) -> Result<(), UiError> {
+    invoke("viewer_camera", CameraArgs { input }).await
+}
+
+#[derive(Serialize)]
+struct ViewerInputArgs {
+    input: ViewerInput,
+}
+
+pub async fn viewer_input(input: ViewerInput) -> Result<(), UiError> {
+    invoke("viewer_input", ViewerInputArgs { input }).await
+}
+
+pub async fn listen_frames<F>(on_frame: F) -> Result<(), UiError>
+where
+    F: FnMut(FramePayload) + 'static,
+{
+    crate::tauri::listen("sim-frame", on_frame).await
 }
