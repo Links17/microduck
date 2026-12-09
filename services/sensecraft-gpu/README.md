@@ -50,3 +50,12 @@ Open Training → New training → SenseCraft GPU and explicitly select a behavi
 Set `AUTODL_IMAGE_UUID` in the worker deployment to the private Pro image that passed acceptance. The API records that exact UUID when the job is submitted. Queued jobs and allocation retries keep their selected image across a deployment update. The image carries the Linux CUDA runtime, Python interpreter, uv package cache, EGL library and compiled Warp kernels. The runner still downloads the pinned project bundle for each job and synchronizes its lockfile. A new task or source revision can reuse the image and fetch only changed dependencies.
 
 Version image updates separately from training jobs. Validate the checkpoint and ONNX through Studio, including inference in the official scene. Before snapshotting a candidate, persist its artifacts, remove the per-job workspace and credentials, and keep the dependency caches on the system disk. Power off the candidate and use AutoDL's image save operation. Wait for the private image to reach `finished`, then run a short training and export from a fresh instance of that UUID. After verification, record the image UUID and training bundle SHA256 in the deployment configuration. Keep the previous UUID available for rollback.
+
+
+## Behavior training and checkpoint inputs
+
+Studio saves validated 50 Hz demonstrations with `POST /v1/demonstrations`. A job for `Studio-ImitateWalk-Alpha-v1` or `Studio-RollStandWalk-Alpha-v1` submits the returned digest and one learner. The optional verified reference networks select the transfer trainer. The dataset and the PT are scoped to the job owner. A worker receives read access to the inputs selected for its attempt through its existing job capability.
+
+A submission can include `parent_job`. The service pins the parent checkpoint digest and requires the same task, training bundle, image and trainer. A terminal job with a verified PT can be resumed even if ONNX export failed; an ONNX alone supplies playback. Training on a reused instance still creates a separate artifact directory for the new job. Capacity conflicts when waking a saved instance wait under the existing job deadline and can be cancelled.
+
+The [teaching design](../../docs/design/studio-teach-a-behavior.md) owns the user workflow, scorer thresholds and observed model quality.
