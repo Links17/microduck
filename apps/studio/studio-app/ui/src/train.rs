@@ -75,13 +75,27 @@ fn curve_polyline(points: &[CurvePoint]) -> String {
         .join(" ")
 }
 
-fn curve_view(points: Vec<CurvePoint>, waiting: &'static str) -> AnyView {
+pub(super) fn curve_view(points: Vec<CurvePoint>, waiting: &'static str) -> AnyView {
     if points.len() < 2 {
         return view! { <p class="note">{waiting}</p> }.into_any();
     }
     let polyline = curve_polyline(&points);
+    let first = points[0].iteration;
+    let last = points[points.len() - 1].iteration;
+    let low = points
+        .iter()
+        .map(|p| p.reward)
+        .reduce(f64::min)
+        .unwrap_or_default();
+    let high = points
+        .iter()
+        .map(|p| p.reward)
+        .reduce(f64::max)
+        .unwrap_or_default();
     view! {
-        <svg class="curve" viewBox="0 0 100 100" role="img" aria-label="reward curve">
+        <figure class="run-chart">
+        <div class="chart-range"><span>{format!("{high:.2}")}</span><span>{format!("{low:.2}")}</span></div>
+        <svg class="curve" preserveAspectRatio="none" viewBox="0 0 100 100" role="img" aria-label="reward curve">
             <polyline
                 points=polyline
                 fill="none"
@@ -89,12 +103,15 @@ fn curve_view(points: Vec<CurvePoint>, waiting: &'static str) -> AnyView {
                 stroke-width="1.5"
                 vector-effect="non-scaling-stroke"
             ></polyline>
-        </svg>
+        </svg><figcaption><span>{first}</span><span>{last}</span></figcaption></figure>
     }
     .into_any()
 }
 
-fn progress_facts(progress: &TrainingProgress, text: &TrainText) -> Vec<(&'static str, String)> {
+pub(super) fn progress_facts(
+    progress: &TrainingProgress,
+    text: &TrainText,
+) -> Vec<(&'static str, String)> {
     let iteration = match (progress.iteration, progress.total) {
         (Some(done), Some(total)) => format!("{done} / {total}"),
         (Some(done), None) => done.to_string(),
@@ -179,7 +196,9 @@ fn checkpoints_view(
 
 #[component]
 pub fn TrainPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> impl IntoView {
-    let cloud = RwSignal::new(false);
+    let gpu_jobs = crate::gpu::watch_jobs();
+    let gpu_selected = RwSignal::new(None::<String>);
+    let manual_selection = RwSignal::new(false);
     let copy = Memo::new(move |_| catalog(locale.get()).train);
     let (dialog, set_dialog) = signal(None::<TrainDialog>);
     let (query, set_query) = signal(String::new());
@@ -265,6 +284,7 @@ pub fn TrainPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> 
         });
     }
     let open_details = move |id: String| {
+        gpu_selected.set(None);
         set_selected_id.set(Some(id.clone()));
         set_details.set(None);
         spawn_local(async move {
@@ -282,16 +302,32 @@ pub fn TrainPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> 
     let load_history = move || {
         spawn_local(async move {
             if let Ok(records) = api::training_history().await {
-                if selected_id.get_untracked().is_none()
-                    && let Some(first) = records.first()
-                {
-                    open_details(first.id.clone());
-                }
                 set_history.set(records);
             }
         });
     };
     load_history();
+
+    Effect::new(move |_| {
+        if manual_selection.get() {
+            return;
+        }
+        let local = history.with(|rows| rows.first().map(|r| (r.started_at, r.id.clone())));
+        let cloud = gpu_jobs.with(|rows| rows.first().map(|r| (r.created_ms, r.id.clone())));
+        if let Some((time, id)) = cloud
+            && local.as_ref().is_none_or(|(t, _)| time >= *t)
+        {
+            if gpu_selected.get_untracked().as_ref() != Some(&id) {
+                gpu_selected.set(Some(id));
+                set_selected_id.set(None);
+                set_details.set(None);
+            }
+        } else if let Some((_, id)) = local
+            && selected_id.get_untracked().as_ref() != Some(&id)
+        {
+            open_details(id);
+        }
+    });
 
     let poll = set_interval(
         move || {
@@ -374,6 +410,8 @@ pub fn TrainPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> 
         spawn_local(async move {
             match api::training_start(request).await {
                 Ok(view) => {
+                    manual_selection.set(true);
+                    gpu_selected.set(None);
                     set_selected_id.set(Some(view.record.id.clone()));
                     set_dialog.set(None);
                     set_status.set(Some(TrainingStatus {
@@ -515,11 +553,10 @@ pub fn TrainPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> 
     };
     view! {
         <section class="panel models-panel training-panel">
-            <div class="model-toolbar"><h1>{move || sheet.get().name}</h1><button class="secondary" aria-pressed=move||cloud.get() on:click=move |_|cloud.update(|v|*v = !*v)>"SenseCraft GPU"</button>
-              <button class="primary" on:click=move |_|{set_error.set(None);set_resume_run.set(String::new());set_resume_checkpoint.set(String::new());set_library_path.set(None);set_dialog.set(Some(TrainDialog::Cloud));}><span aria-hidden="true">"＋"</span>{move || locale.get().pick("新建训练","New training")}</button>
+            <div class="model-toolbar"><h1>{move || sheet.get().name}</h1>
+              <button class="primary" on:click=move |_|{set_error.set(None);set_resume_run.set(String::new());set_resume_checkpoint.set(String::new());set_library_path.set(None);set_dialog.set(Some(TrainDialog::Choose));}><span aria-hidden="true">"＋"</span>{move || locale.get().pick("新建训练","New training")}</button>
             </div>
-            <Show when=move||cloud.get()><crate::gpu::GpuPanel locale=locale set_panel=set_panel /></Show>
-            <div class="model-columns" style:display=move||if cloud.get(){"none"}else{""}>
+            <div class="model-columns">
               <aside class="card model-sidebar train-sidebar">
                <strong>{move || locale.get().pick("训练任务","Training tasks")}</strong>
                <label class="field model-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
@@ -529,15 +566,34 @@ pub fn TrainPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> 
                </select>
                {move ||{
                 let needle=query.get().trim().to_lowercase();let state=filter.get();
-                let rows:Vec<_>=history.get().into_iter().filter(|r| matches_filter(r.phase,&state) && [r.task.as_str(),r.run_name.as_str(),r.id.as_str()].iter().any(|f|f.to_lowercase().contains(&needle))).collect();
-                if rows.is_empty(){return view!{<p class="model-list-empty">{move || locale.get().pick("没有匹配的任务","No matching tasks")}</p>}.into_any();}
-                view!{<ul class="history">{rows.into_iter().map(|r|{let id=r.id.clone();let active=r.id.clone();view!{<li class="history-row"><button class="model-row" class:active=move || selected_id.get().as_ref()==Some(&active) on:click=move |_|open_details(id.clone())><strong>{r.task}</strong><small>{move ||phase_label(r.phase,&copy.get())}</small></button></li>}}).collect_view()}</ul>}.into_any()
+                let lang=locale.get();
+                let mut rows:Vec<_>=history.get().into_iter().filter(|r| matches_filter(r.phase,&state)).map(|r|{
+                    let source=match r.target {TrainingTarget::Local{..}=>lang.pick("本机","Local"),TrainingTarget::Ssh{..}=>"SSH"};
+                    (r.started_at,r.id,r.task,r.run_name,source,phase_label(r.phase,&copy.get()).to_owned(),false)
+                }).collect();
+                rows.extend(gpu_jobs.get().into_iter().filter(|r|{
+                    let group=crate::gpu::status_group(&r.phase);
+                    state.is_empty() || group==state || (state=="history" && !matches!(group,"starting"|"running"))
+                      || (state=="stopping" && matches!(r.resource.as_str(),"stopping"|"releasing"))
+                      || (state=="checking" && r.resource=="confirming")
+                }).map(|r|(r.created_ms,r.id,r.task,r.gpu,"SenseCraft GPU",crate::gpu::phase_label(lang,&r.phase).to_owned(),true)));
+                rows.retain(|(_,id,task,name,source,_,_)|[id.as_str(),task.as_str(),name.as_str(),*source].iter().any(|v|v.to_lowercase().contains(&needle)));
+                rows.sort_by_key(|r|std::cmp::Reverse(r.0));
+                if rows.is_empty(){return view!{<p class="model-list-empty">{lang.pick("没有匹配的任务","No matching tasks")}</p>}.into_any();}
+                view!{<ul class="history">{rows.into_iter().map(|(started,id,task,_,source,phase,managed)|{
+                  let active=id.clone();let date=js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(started as f64));let stamp=format!("{:02}/{:02} {:02}:{:02}",date.get_month()+1,date.get_date(),date.get_hours(),date.get_minutes());
+                  view!{<li class="history-row"><button class="model-row run-row"
+                    class:active=move || (if managed {gpu_selected.get()}else{selected_id.get()}).as_ref()==Some(&active)
+                    on:click=move |_|{manual_selection.set(true); if managed {set_selected_id.set(None);set_details.set(None);gpu_selected.set(Some(id.clone()));}else{open_details(id.clone());}}>
+                    <small class="run-row-meta">{source}<span>{stamp}</span></small><strong>{task}</strong><small>{phase}</small>
+                  </button></li>}
+                }).collect_view()}</ul>}.into_any()
                }}
               </aside>
               <article class="train-detail">
                 {move || feedback.get().map(|message|view!{<p role="status">{message}</p>})}
                 {move || dialog.get().is_none().then(||error.get()).flatten().map(|e|view!{<p role="alert" class="error-banner">{e}</p>})}
-                    {move || match status.get().and_then(|s|s.view).filter(|v|Some(&v.record.id)==selected_id.get().as_ref() && v.record.phase==TrainingPhase::Running).map(|v|JobView{record:v.record,progress:v.progress,curve:v.curve,logs:v.logs,checkpoints:checkpoints.get()}).or_else(||details.get()) {
+                    {move || if let Some(id)=gpu_selected.get() {view!{<crate::gpu::GpuDetail locale=locale id=id set_panel=set_panel/>}.into_any()} else { match status.get().and_then(|s|s.view).filter(|v|Some(&v.record.id)==selected_id.get().as_ref() && v.record.phase==TrainingPhase::Running).map(|v|JobView{record:v.record,progress:v.progress,curve:v.curve,logs:v.logs,checkpoints:checkpoints.get()}).or_else(||details.get()) {
                         Some(view) => {
                             let text = copy.get();
                             let JobView {
@@ -549,14 +605,10 @@ pub fn TrainPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> 
                             } = view;
                             let width = format!("{:.1}%", percent(&progress));
                             view! {
-                                <div class="session-state">
-                                    <span class="status-dot on" class:off=true aria-hidden="true"></span>
-                                    <div>
-                                        <strong>{phase_label(record.phase, &text)}</strong>
-                                        <p class="endpoint">{format!("{} · {}", record.task, record.run_name)}</p>
-                                    </div>
-                                </div>
-                                <div class="progress" aria-hidden="true">
+                                <header class="run-heading"><div><span class="run-source">{match record.target {TrainingTarget::Local{..}=>locale.get().pick("本机训练","Local training"),TrainingTarget::Ssh{..}=>"SSH"}}</span>
+                                  <h2>{record.task.clone()}</h2><small class="endpoint">{record.run_name.clone()}</small></div>
+                                  <span class="run-state" data-state=match record.phase {TrainingPhase::Running=>"running",TrainingPhase::Failed=>"failed",_=>"finished"}>{phase_label(record.phase,&text)}</span></header>
+                                <div class="progress" role="progressbar" aria-label=text.iteration aria-valuemin="0" aria-valuenow=progress.iteration.unwrap_or(0) aria-valuemax=record.iterations>
                                     <span style=format!("width: {width}")></span>
                                 </div>
                                 {facts(progress_facts(&progress, &text))}
@@ -575,9 +627,24 @@ pub fn TrainPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> 
                         None => view! {
                             <div class="model-empty">{crate::app::panel_icon(Panel::Train)}<strong>{move || locale.get().pick("暂无训练任务","No training tasks")}</strong><p>{move || locale.get().pick("新建训练后可在这里查看进度和检查点。","Create a training task to view its progress and checkpoints here.")}</p></div>
                         }.into_any(),
-                    }}
+                    }}}
               </article>
             </div>
+            <Show when=move || dialog.get()==Some(TrainDialog::Choose)>
+              <div class="modal-backdrop model-backdrop"><section class="modal-panel cloud-dialog train-choose" role="dialog" aria-modal="true" aria-labelledby="train-choice" on:keydown=escape>
+                <header><h2 id="train-choice">{move||locale.get().pick("选择训练环境","Choose a training environment")}</h2><button type="button" class="train-close" aria-label=move||locale.get().pick("关闭","Close") on:click=move |_|close()>"×"</button></header>
+                <button class="train-provider" on:click=move |_|set_dialog.set(Some(TrainDialog::Managed))><strong>"SenseCraft GPU"</strong><small>{move||locale.get().pick("选择单卡，在云端训练并取回模型","Train on a managed GPU and download the model")}</small></button>
+                <button class="train-provider" on:click=move |_|set_dialog.set(Some(TrainDialog::Cloud))><strong>{move||locale.get().pick("SSH 服务器","SSH server")}</strong><small>{move||locale.get().pick("连接自己的训练服务器","Connect to your own training server")}</small></button>
+                <button class="train-provider" on:click=move |_|local()><strong>{move||locale.get().pick("本机训练","Train locally")}</strong><small>{move||locale.get().pick("使用本地 Python 环境","Use a local Python environment")}</small></button>
+              </section></div>
+            </Show>
+            <Show when=move||dialog.get()==Some(TrainDialog::Managed)>
+              <crate::gpu::GpuConfigure locale=locale close=Callback::new(move |_|close()) created=Callback::new(move |job:studio_core::cloud::Job|{
+                manual_selection.set(true);set_selected_id.set(None);set_details.set(None);gpu_selected.set(Some(job.id.clone()));
+                gpu_jobs.update(|rows|{rows.retain(|r|r.id!=job.id);rows.insert(0,job);});
+                close();
+              }) />
+            </Show>
             <Show when=move || dialog.get()==Some(TrainDialog::Cloud)>
              <div class="modal-backdrop model-backdrop"><form role="dialog" aria-modal="true" class="modal-panel cloud-dialog" on:keydown=escape on:submit=move |ev:leptos::ev::SubmitEvent|{ev.prevent_default();connect();}>
               <header><h2>{move || locale.get().pick("连接云服务器","Connect to cloud server")}</h2><button type="button" class="train-close" aria-label=move ||locale.get().pick("取消","Cancel") disabled=move ||busy.get() on:click=move |_|close()>"×"</button></header>
@@ -710,6 +777,8 @@ pub fn TrainPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> 
 
 #[derive(Clone, Copy, PartialEq)]
 enum TrainDialog {
+    Choose,
+    Managed,
     Cloud,
     Configure,
 }

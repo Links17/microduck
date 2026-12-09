@@ -35,10 +35,12 @@ fn gpu_label(spec: &str) -> &str {
     }
 }
 
-fn phase_label(locale: Locale, phase: &str) -> &str {
+pub fn phase_label(locale: Locale, phase: &str) -> &str {
     match phase {
         "queued" => locale.pick("排队中", "Queued"),
         "provisioning" => locale.pick("正在申请 GPU", "Provisioning"),
+        "starting" => locale.pick("正在启动实例", "Starting instance"),
+        "loading_image" => locale.pick("正在加载镜像", "Loading image"),
         "preparing" => locale.pick("准备训练环境", "Preparing environment"),
         "training" => locale.pick("训练中", "Training"),
         "saving" => locale.pick("保存模型", "Saving artifacts"),
@@ -54,12 +56,15 @@ fn phase_label(locale: Locale, phase: &str) -> &str {
 }
 
 #[component]
-pub fn GpuPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> impl IntoView {
+pub fn GpuConfigure(
+    locale: ReadSignal<Locale>,
+    close: Callback<()>,
+    created: Callback<Job>,
+) -> impl IntoView {
     let catalog = RwSignal::new(Catalog {
         tasks: vec![],
         gpus: vec![],
     });
-    let jobs = RwSignal::new(Vec::<Job>::new());
     let task = RwSignal::new(String::new());
     let gpu = RwSignal::new(String::new());
     let iterations = RwSignal::new("100".to_string());
@@ -67,7 +72,6 @@ pub fn GpuPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> im
     let notice = RwSignal::new(String::new());
     let busy = RwSignal::new(false);
     let key = RwSignal::new(None::<(String, String)>);
-    let handoff = expect_context::<RwSignal<Option<ModelRecord>>>();
     spawn_local(async move {
         match tauri::invoke_no_args::<Catalog>("gpu_catalog").await {
             Ok(c) => {
@@ -76,31 +80,6 @@ pub fn GpuPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> im
                 catalog.set(c);
             }
             Err(e) => notice.set(e.coded()),
-        }
-    });
-    let pending = RwSignal::new(false);
-    let refresh = move || {
-        if pending.get_untracked() {
-            return;
-        }
-        pending.set(true);
-        spawn_local(async move {
-            match tauri::invoke_no_args::<Vec<Job>>("gpu_jobs").await {
-                Ok(rows) => {
-                    jobs.try_set(rows);
-                }
-                Err(e) => {
-                    notice.try_set(e.coded());
-                }
-            }
-            pending.try_set(false);
-        });
-    };
-    refresh();
-    let timer = set_interval(refresh, Duration::from_secs(4));
-    on_cleanup(move || {
-        if let Ok(timer) = &timer {
-            timer.clear()
         }
     });
     let submit = move |_| {
@@ -134,19 +113,18 @@ pub fn GpuPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> im
         };
         spawn_local(async move {
             match tauri::invoke::<Job>("gpu_submit", Submit { spec }).await {
-                Ok(_) => {
-                    key.set(None);
-                    notice.set(String::new());
-                    refresh();
+                Ok(job) => {
+                    created.run(job);
                 }
                 Err(e) => notice.set(e.coded()),
             }
-            busy.set(false);
+            busy.try_set(false);
         });
     };
-    view! { <section class="card">
-        <h2>"SenseCraft GPU"</h2>
-        <div class="form-grid">
+    view! { <div class="modal-backdrop model-backdrop" on:keydown=move |e:leptos::ev::KeyboardEvent|{if e.key()=="Escape" && !busy.get(){close.run(());}}>
+        <section role="dialog" aria-modal="true" aria-labelledby="gpu-title" class="modal-panel train-config train-managed-dialog">
+        <header class="card-head"><h2 id="gpu-title">"SenseCraft GPU"</h2><button type="button" class="train-close" aria-label=move||locale.get().pick("关闭","Close") disabled=move||busy.get() on:click=move |_|close.run(())>"×"</button></header>
+        <div class="train-managed-fields">
         <label class="field"> {move||locale.get().pick("训练任务","Training task")}
         <select on:change=move|e|task.set(event_target_value(&e))>{move||catalog.get().tasks.into_iter().map(|v|view!{<option>{v}</option>}).collect_view()}</select></label>
         <label class="field">"GPU × 1"<select on:change=move|e|gpu.set(event_target_value(&e))>{move||catalog.get().gpus.into_iter().map(|v|{let label=gpu_label(&v).to_owned();view!{<option value=v>{label}</option>}}).collect_view()}</select></label>
@@ -154,38 +132,157 @@ pub fn GpuPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> im
         <label class="field">{move||locale.get().pick("并行环境","Environments")}<input type="number" min="1" prop:value=move||envs.get() on:input=move|e|envs.set(event_target_value(&e)) /></label>
         </div>
         <button class="primary" disabled=move||busy.get()||task.get().is_empty()||gpu.get().is_empty() on:click=submit>{move||locale.get().pick("提交云训练","Submit cloud training")}</button>
-        <p role="status">{move||notice.get()}</p>
-        {move||jobs.get().into_iter().map(|job|{
-            let mut status=format!("{} · {} · {}/{}",gpu_label(&job.gpu),phase_label(locale.get(),&job.phase),job.iteration,job.iterations);
-            if job.resource!="none" { status.push_str(" · ");status.push_str(phase_label(locale.get(),&job.resource)); }
-            let cancel_id=job.id.clone();
-            let active=!matches!(job.phase.as_str(),"failed"|"cancelled"|"completed");
-            let id=job.id;
-            view!{<article class="card"><strong>{job.task}</strong><p>{status}</p><small>{job.message}</small>
-              {active.then(||view!{<button class="secondary" disabled=move||busy.get() on:click=move |_|{
-                  let args=Cancel{id:cancel_id.clone()}; busy.set(true);
-                  spawn_local(async move {
-                    match tauri::invoke::<Job>("gpu_cancel",args).await {
-                      Ok(_)=>refresh(), Err(e)=>{notice.try_set(e.coded());}
-                    }
-                    busy.try_set(false);
+        <p class="cloud-error" role="status">{move||notice.get()}</p>
+    </section></div>}
+}
+
+fn update_message(locale: Locale, message: &str) -> &str {
+    match message {
+        "Preparing verified training bundle" => {
+            locale.pick("正在校验训练包", "Preparing verified training bundle")
+        }
+        "Installing locked dependencies and checking CUDA" => locale.pick(
+            "正在同步训练依赖并检查 CUDA",
+            "Installing locked dependencies and checking CUDA",
+        ),
+        "CUDA verified; launching training" => locale.pick(
+            "CUDA 已就绪，正在启动训练",
+            "CUDA verified; launching training",
+        ),
+        "Checkpoint and ONNX verified" => {
+            locale.pick("检查点和 ONNX 均已通过校验", "Checkpoint and ONNX verified")
+        }
+        "Saving checkpoint" => locale.pick("正在保存检查点", "Saving checkpoint"),
+        _ => message,
+    }
+}
+
+pub fn status_group(phase: &str) -> &str {
+    match phase {
+        "queued" | "provisioning" | "loading_image" | "preparing" => "starting",
+        "training" | "saving" => "running",
+        "cancelled" => "stopped",
+        other => other,
+    }
+}
+
+pub fn watch_jobs() -> RwSignal<Vec<Job>> {
+    let jobs = RwSignal::new(Vec::new());
+    let pending = RwSignal::new(false);
+    let poll = move || {
+        if pending.get_untracked() {
+            return;
+        }
+        pending.set(true);
+        spawn_local(async move {
+            if let Ok(rows) = tauri::invoke_no_args::<Vec<Job>>("gpu_jobs").await {
+                jobs.try_set(rows);
+            }
+            pending.try_set(false);
+        });
+    };
+    poll();
+    let timer = set_interval(poll, Duration::from_secs(4));
+    on_cleanup(move || {
+        if let Ok(timer) = timer {
+            timer.clear()
+        }
+    });
+    jobs
+}
+
+#[component]
+pub fn GpuDetail(
+    locale: ReadSignal<Locale>,
+    id: String,
+    set_panel: WriteSignal<Panel>,
+) -> impl IntoView {
+    let id = StoredValue::new(id);
+    let detail = RwSignal::new(None::<Job>);
+    let busy = RwSignal::new(false);
+    let pending = RwSignal::new(false);
+    let notice = RwSignal::new(String::new());
+    let handoff = expect_context::<RwSignal<Option<ModelRecord>>>();
+    let poll = move || {
+        if pending.get_untracked() {
+            return;
+        }
+        pending.set(true);
+        let args = Cancel { id: id.get_value() };
+        spawn_local(async move {
+            match tauri::invoke::<Job>("gpu_job", args).await {
+                Ok(row) => {
+                    detail.try_set(Some(row));
+                }
+                Err(e) => {
+                    notice.try_set(e.coded());
+                }
+            }
+            pending.try_set(false);
+        });
+    };
+    poll();
+    let timer = set_interval(poll, Duration::from_secs(4));
+    on_cleanup(move || {
+        if let Ok(timer) = timer {
+            timer.clear()
+        }
+    });
+    view! { <div class="managed-detail">
+      {move ||detail.get().map(|job|{
+        let lang=locale.get();
+        let mut phase=phase_label(lang,&job.phase).to_owned();
+        if job.phase=="loading_image"{phase.push(' ');phase.push_str(&job.message);}
+        let group=status_group(&job.phase).to_owned();
+        let active=matches!(group.as_str(),"starting"|"running");
+        let progress=crate::api::TrainingProgress {
+          iteration:Some(job.iteration), total:Some(job.iterations),
+          mean_reward:job.samples.last().map(|s|s.reward),
+          mean_episode_length:job.samples.last().and_then(|s|s.episode_length),
+          eta:job.samples.last().and_then(|s|s.eta.clone())
+        };
+        let text=crate::copy::catalog(lang).train;
+        let curve=job.samples.iter().map(|s|crate::api::CurvePoint{iteration:s.iteration,reward:s.reward}).collect();
+        let envs=job.environments;
+        let resource=phase_label(lang,&job.resource).to_owned();
+        let has_resource=job.resource!="none";
+        let pct=100.*f64::from(job.iteration)/f64::from(job.iterations.max(1));
+        view!{
+          <header class="run-heading"><div><span class="run-source">"SenseCraft GPU"</span>
+             <h2>{job.task}</h2><small class="endpoint">{format!("{} · {}",gpu_label(&job.gpu),&job.id[..8])}</small></div>
+             <span class="run-state" data-state=group>{phase}</span></header>
+          <div class="progress" role="progressbar" aria-label=text.iteration aria-valuenow=job.iteration aria-valuemin="0" aria-valuemax=job.iterations><span style=format!("width:{pct}%")></span></div>
+          {crate::widgets::facts(crate::train::progress_facts(&progress,&text))}
+          <div class="run-section"><h3>{lang.pick("平均奖励","Mean reward")}</h3>{crate::train::curve_view(curve,text.curve_waiting)}</div>
+          <div class="run-section"><h3>{lang.pick("训练环境","Environment")}</h3>
+            <p class="endpoint">{format!("{} × 1 · {} {}",gpu_label(&job.gpu),envs,lang.pick("个并行环境","parallel environments"))}</p>
+            {has_resource.then(||view!{<p class="note">{resource}</p>})}
+            {active.then(||view!{<button class="secondary" disabled=move||busy.get() on:click=move |_|{
+              let args=Cancel{id:id.get_value()};busy.set(true);spawn_local(async move{
+                match tauri::invoke::<Job>("gpu_cancel",args).await{Ok(row)=>{detail.try_set(Some(row));} Err(e)=>{notice.try_set(e.coded());}}
+                busy.try_set(false);
+              });
+            }>{lang.pick("取消训练","Cancel training")}</button>})}
+          </div>
+          <div class="run-section"><h3>{lang.pick("训练产物","Artifacts")}</h3>
+            {job.artifacts.is_empty().then(||view!{<p class="note">{text.no_checkpoints}</p>})}
+            <div class="run-artifacts">{job.artifacts.into_iter().map(|a|{
+              let simulate=a.name=="policy.onnx"; let file=a.name.clone();
+              view!{<div><strong>{file}</strong><small>{format!("{:.2} MiB",a.size as f64/1048576.)}</small>
+                <button class=if simulate {"primary"}else{"secondary"} disabled=move||busy.get() on:click=move |_|{
+                  let args=Download{id:id.get_value(),name:a.name.clone()};busy.set(true);spawn_local(async move{
+                    match tauri::invoke::<ModelRecord>("gpu_import",args).await {
+                      Ok(record) if simulate=>{handoff.set(Some(record));set_panel.set(Panel::Simulate);}
+                      Ok(_)=>{notice.try_set(lang.pick("检查点已加入模型库","Checkpoint imported").into());}
+                      Err(e)=>{notice.try_set(e.coded());}
+                    }busy.try_set(false);
                   });
-              }>{move||locale.get().pick("取消训练","Cancel training")}</button>})}
-              {job.artifacts.into_iter().map(|a|{
-                let id=id.clone();let simulate=a.name=="policy.onnx";
-                view!{<button class="secondary" disabled=move||busy.get() on:click=move |_|{
-                    let args=Download{id:id.clone(),name:a.name.clone()};busy.set(true);
-                    spawn_local(async move{
-                        match tauri::invoke::<ModelRecord>("gpu_import",args).await{
-                            Ok(record) if simulate=>{handoff.set(Some(record));set_panel.set(Panel::Simulate);}
-                            Ok(_)=>notice.set(locale.get().pick("检查点已加入模型库","Checkpoint imported").into()),
-                            Err(e)=>notice.set(e.coded())
-                        }
-                        busy.try_set(false);
-                    });
-                }>{move||if simulate {locale.get().pick("下载 ONNX 并仿真","Download ONNX and simulate")}else{locale.get().pick("下载检查点","Download checkpoint")}}</button>}
-              }).collect_view()}
-            </article>}
-        }).collect_view()}
-    </section>}
+                }>{if simulate{lang.pick("下载 ONNX 并仿真","Download ONNX and simulate")}else{lang.pick("下载检查点","Download checkpoint")}}</button></div>}
+            }).collect_view()}</div>
+          </div>
+          {(!job.message.is_empty() && job.phase!="loading_image").then(||view!{<div class="run-section"><h3>{lang.pick("最新状态","Latest update")}</h3><p class="note">{update_message(lang,&job.message).to_owned()}</p></div>})}
+        }
+      })}
+      <p role="status">{move||notice.get()}</p>
+    </div>}
 }

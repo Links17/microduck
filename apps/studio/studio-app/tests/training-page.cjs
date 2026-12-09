@@ -10,7 +10,8 @@ async function run() {
   const dist = path.resolve(__dirname, "../ui/dist");
   const types = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm", ".css": "text/css" };
   const server = createServer(async (req, res) => {
-    const name = path.basename(req.url.split("?")[0]) || "index.html";
+    const name = new URL(req.url,"http://localhost").pathname.slice(1) || "index.html";
+    if (name.split("/").includes("..")) { res.writeHead(400).end(); return; }
     try {
       const data = await readFile(path.join(dist, name));
       res.writeHead(200, { "Content-Type": types[path.extname(name)] || "application/octet-stream" }).end(data);
@@ -24,6 +25,7 @@ async function run() {
     page.setDefaultTimeout(10000);
     await page.addInitScript(() => {
       const target = {kind:"local", uv:"uv", root:"/project"};
+      let managed;
       let record, running = false, attempts = 0;
       const view = () => ({ record, progress:{}, curve:[], logs:["training log"] });
       window.__TAURI__ = {event:{listen:async()=>()=>{}},core:{invoke:async (command, args) => {
@@ -33,6 +35,14 @@ async function run() {
             if (++attempts === 1) throw {code:5001,message:"connection refused"};
             return "ssh://tester@localhost:2222";
           case "training_tasks": return ["Mjlab-Walk-Test"];
+          case "gpu_jobs": return managed ? [managed] : [];
+          case "gpu_catalog": return {tasks:["Mjlab-Velocity-Flat-MicroDuck"],gpus:["v-32g-p"]};
+          case "gpu_submit":
+            managed={...args.spec,id:"1234567890abcdef1234567890abcdef",phase:"training",resource:"allocated",created_ms:2,
+              iteration:2,message:"Learning iteration 2",artifacts:[],samples:[{iteration:1,reward:-0.8,episode_length:23,eta:"00:00:01"},{iteration:2,reward:0.1,episode_length:36,eta:"00:00:00"}]};
+            return managed;
+          case "gpu_job": return managed;
+          case "gpu_cancel": managed={...managed,phase:"cancelled",resource:"released"};return managed;
           case "training_history": return record ? [record] : [];
           case "training_status": return {running,view:record ? view() : null};
           case "training_start":
@@ -51,6 +61,7 @@ async function run() {
     await panel.locator(".model-empty").waitFor();
     assert.equal(await panel.locator(".train-sidebar select option").count(),10);
     await newTask.click();
+    await page.locator(".train-choose button").filter({hasText:"SSH"}).click();
     const cloud=page.locator(".cloud-dialog"), submit=cloud.locator("button[type=submit]");
     await submit.click();
     assert.ok((await cloud.locator("[role=alert]").innerText()).length);
@@ -62,7 +73,7 @@ async function run() {
     await submit.click();
     const config=page.locator(".train-config");
     await config.waitFor(); await config.locator(".train-close").click();
-    await newTask.click(); await cloud.locator(".cloud-options button").click();
+    await newTask.click(); await page.locator(".train-choose button").filter({hasText:"本机训练"}).click();
     await config.locator("select option").filter({hasText:"Mjlab-Walk-Test"}).waitFor({state:"attached"});
     await config.locator("button[type=submit]").click();
     const list=panel.locator(".history-row");
@@ -73,6 +84,20 @@ async function run() {
     await panel.locator(".model-search input").fill("missing"); assert.equal(await list.count(),0);
     await panel.locator(".model-search input").fill("walk-run"); await list.locator("button").click();
     await panel.locator(".train-detail pre").filter({hasText:"training log"}).waitFor();
+    await panel.locator(".train-sidebar select").selectOption("");
+    await panel.locator(".model-search input").fill("");
+    await newTask.click();
+    await page.getByRole("button",{name:/SenseCraft GPU/}).click();
+    await page.getByRole("button",{name:"提交云训练"}).click();
+    const detail=panel.locator(".managed-detail");
+    await detail.getByRole("progressbar").waitFor();
+    assert.equal(await list.count(),2);
+    assert.ok(await detail.locator(".curve").isVisible());
+    assert.match(await detail.innerText(),/0.10/);
+    await detail.getByRole("button",{name:"取消训练"}).click();
+    await detail.getByText("已取消",{exact:true}).waitFor();
+    await panel.locator(".model-search input").fill("SenseCraft GPU");
+    assert.equal(await list.count(),1);
     console.log("Training page navigation, validation, retry, local launch, stop, history and filters passed.");
   } finally {
     if (browser) await browser.close();
