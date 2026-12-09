@@ -41,23 +41,46 @@ async function mount() {
     sequence: lang("翻滚 → 站稳 → 走一米", "Roll → stand → walk one metre"),
   };
   const host = document.createElement("aside");
-  host.style.cssText =
-    "position:fixed;z-index:9999;top:8px;right:8px;width:min(330px,48vw);max-height:95%;overflow:auto";
+  host.className = "laboratory-tools";
+  host.setAttribute("aria-label", lang("行为评测工具", "Behavior test controls"));
+  document.body.classList.add("behavior-workspace");
+  document.documentElement.lang = lang("zh-CN", "en");
   document.body.append(host);
   const studio = window.parent.document.querySelector(".studio");
   if (studio && !studio.classList.contains("dark"))
     host.dataset.theme = "light";
   const panel = host.attachShadow({ mode: "open" });
-  panel.innerHTML = `<link rel="stylesheet" href="./laboratory.css"><section><fieldset id="fields">
-  <label>${lang("验收目标", "Behavior target")}<select id="task"></select></label>
-  <p id="criteria"></p>
-  <label>${lang("候选模型 · 可选 ONNX", "Candidate model · optional ONNX")}<input type="file" accept=".onnx" id="model"></label>
-  <p id="models"></p><button id="test">${lang("开始同条件评测", "Run paired tests")}</button>
-  <hr><div id="demos"><strong>${lang("示范学习", "Learn from demonstrations")}</strong>
-  <button id="record">${lang("录制已有策略示范", "Record reference demonstration")}</button><button id="correct"></button><button id="manual">${lang("自己操控录制", "Record my driving")}</button>
-  <p id="count"></p><label>${lang("训练起点", "Starting policy")}<select id="init"><option value="official">${lang("从官方动作开始学", "Transfer official skills")}</option><option value="scratch">${lang("仅从示范学习", "Learn from demonstrations only")}</option></select></label><label>GPU<select id="gpu"></select></label><label>${lang("学习轮数", "Training epochs")} <input type="number" value="100" min="1" max="100000" id="epochs"></label>
-  <button id="train">${lang("提交付费 GPU 模仿训练", "Submit paid GPU imitation training")}</button></div></fieldset>
-  <button id="stop" hidden>${lang("停止", "Stop")}</button><output role="status" id="status"></output><ul id="results"></ul></section>`;
+  panel.innerHTML = `<link rel="stylesheet" href="./laboratory.css">
+    <div class="inspector"><fieldset id="fields">
+      <section>
+        <h2>${lang("行为评测", "Behavior tests")}</h2>
+        <label>${lang("验收目标", "Behavior target")}<select id="task" aria-describedby="criteria"></select></label>
+        <p id="criteria"></p>
+        <label>${lang("候选模型 · 可选 ONNX", "Candidate model · optional ONNX")}
+          <span class="file-picker"><input type="file" accept=".onnx" id="model"><span>${lang("选择 ONNX 文件…", "Choose an ONNX file…")}</span></span>
+        </label>
+        <p id="models"></p>
+        <button id="test" class="primary">${lang("开始同条件评测", "Run paired tests")}</button>
+        <div id="results"></div>
+      </section>
+      <div id="demos">
+        <section>
+          <h2>${lang("示范学习", "Learn from demonstrations")}</h2>
+          <div class="actions"><button id="record">${lang("录制已有策略示范", "Record reference demonstration")}</button>
+            <button id="correct"></button><button id="manual">${lang("自己操控录制", "Record my driving")}</button></div>
+          <p id="count"></p><ul id="episodes"></ul>
+        </section>
+        <section>
+          <h2>${lang("模仿训练", "Imitation training")}</h2>
+          <label>${lang("训练起点", "Starting policy")}<select id="init"><option value="official">${lang("从官方动作开始学", "Transfer official skills")}</option><option value="scratch">${lang("仅从示范学习", "Learn from demonstrations only")}</option></select></label>
+          <div class="training-fields"><label>GPU<select id="gpu"></select></label>
+            <label>${lang("学习轮数", "Training epochs")}<input type="number" value="100" min="1" max="100000" id="epochs"></label></div>
+          <p id="training-help"></p>
+          <button id="train" class="primary" aria-describedby="training-help">${lang("提交付费 GPU 模仿训练", "Submit paid GPU imitation training")}</button>
+        </section>
+      </div>
+    </fieldset>
+    <footer><output role="status" id="status"></output><button id="stop" hidden>${lang("停止", "Stop")}</button></footer></div>`;
   const el = (id) => panel.getElementById(id);
   for (const [key, label] of Object.entries(labels))
     el("task").add(new Option(label, key));
@@ -131,7 +154,7 @@ async function mount() {
       lang("基线", "Baseline") +
       " · " +
       (baseline?.name ?? lang("官方策略", "Official policy")) +
-      (candidate ? " / " + candidate.name : "");
+      (candidate ? "\n" + lang("候选", "Candidate") + " · " + candidate.name : "");
     el("demos").hidden = !Object.hasOwn(imitationTasks, current);
     el("correct").hidden = !candidate;
     el("correct").textContent = lang(
@@ -141,17 +164,27 @@ async function mount() {
     el("manual").hidden = current !== "walk";
     el("count").textContent =
       lang("已保存示范", "Saved episodes") + " · " + episodes.length + "/16";
-    el("train").disabled = episodes.length < 2 || !el("gpu").value;
+    const missing = Math.max(0, 2 - episodes.length);
+    const trainingHelp = missing
+      ? lang(`再保存 ${missing} 段示范即可用于训练。`, `Save ${missing} more ${missing === 1 ? "episode" : "episodes"} for training.`)
+      : !el("gpu").value ? lang("需要选择可用 GPU。", "Select an available GPU.") : "";
+    el("training-help").textContent = trainingHelp;
+    el("train").disabled = Boolean(trainingHelp);
     el("results").replaceChildren();
-    function line(text, episode, index) {
+    el("episodes").replaceChildren();
+    function line(list, text, episode, index) {
       const li = document.createElement("li");
-      li.textContent = text;
+      const description = document.createElement("span");
+      description.textContent = text;
+      const actions = document.createElement("div");
+      actions.className = "row-actions";
+      li.append(description, actions);
       const button = document.createElement("button");
       button.textContent = lang("回放", "Replay");
       button.disabled = !!active;
       button.onclick = () =>
         operate((signal) => replay(window.rl, episode, signal));
-      li.append(button);
+      actions.append(button);
       if (index !== undefined) {
         const remove = document.createElement("button");
         remove.textContent = lang("移除示范", "Remove episode");
@@ -163,14 +196,15 @@ async function mount() {
             episodes = next;
             submission = null;
           });
-        li.append(remove);
+        actions.append(remove);
       }
-      el("results").append(li);
+      if (index === undefined) li.dataset.outcome = episode.passed ? "pass" : "fail";
+      list.append(li);
     }
     for (const source of ["baseline", "candidate"]) {
       const rows = report.filter((row) => row.source === source);
       if (!rows.length) continue;
-      const title = document.createElement("strong");
+      const title = document.createElement("h3");
       title.textContent =
         (source === "baseline"
           ? lang("基线", "Baseline")
@@ -179,9 +213,11 @@ async function mount() {
         rows.filter((row) => row.passed).length +
         "/" +
         rows.length;
-      el("results").append(title);
+      const list = document.createElement("ul");
+      el("results").append(title, list);
       for (const row of rows)
         line(
+          list,
           "#" +
             row.seed +
             " · " +
@@ -204,6 +240,7 @@ async function mount() {
     }
     episodes.forEach((episode, i) =>
       line(
+        el("episodes"),
         lang("示范", "Episode") +
           " " +
           (i + 1) +
@@ -349,7 +386,8 @@ async function mount() {
             report.some((row) => row.seed === seed && row.source === source)
           )
             continue;
-          state(lang("正在评测", "Testing") + " · " + source + " #" + seed);
+          state(lang("正在评测", "Testing") + " · " +
+            (source === "baseline" ? lang("基线", "Baseline") : lang("候选", "Candidate")) + " #" + seed);
           const episode = await trial(sim, current, seed, {
             session: actor?.session,
             signal,

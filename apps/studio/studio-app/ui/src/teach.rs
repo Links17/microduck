@@ -157,8 +157,8 @@ pub fn Laboratory(
         job.unwrap_or_default(),
         plan.unwrap_or_default()
     );
-    view! {<div class="modal-backdrop model-backdrop"><section role="dialog" aria-modal="true" aria-label=lang.pick("行为评测与示范","Behavior tests and demonstrations") class="modal-panel" style="width:min(1150px,95vw);max-width:none;padding:12px">
+    view! {<div class="modal-backdrop model-backdrop"><section role="dialog" aria-modal="true" aria-label=lang.pick("行为评测与示范","Behavior tests and demonstrations") class="modal-panel laboratory-dialog">
       <header class="card-head"><h2>{lang.pick("行为评测与示范","Behavior tests and demonstrations")}</h2><button class="train-close" on:click=move |_|close.run(()) aria-label=lang.pick("关闭评测","Close tests")>"×"</button></header>
-      <iframe title=lang.pick("官方仿真行为测试","Official behavior tests") style="border:0;width:100%;height:75vh" src=url allow="autoplay; gamepad"></iframe>
+      <iframe title=lang.pick("官方仿真行为测试","Official behavior tests") class="laboratory-frame" src=url allow="autoplay; gamepad"></iframe>
     </section></div>}
 }

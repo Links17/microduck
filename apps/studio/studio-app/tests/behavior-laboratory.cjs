@@ -64,12 +64,20 @@ async function run() {
       () =>
         window.rl?.lab &&
         !document
-          .querySelector('aside[style*="9999"]')
+          .querySelector('.laboratory-tools')
           ?.shadowRoot.querySelector("#fields").disabled,
       null,
       { timeout: 90000 },
     );
     assert.equal(await start.evaluate(el => getComputedStyle(el).backgroundColor), "rgb(255, 122, 47)");
+    const scene = page.locator("#root canvas").first();
+    const controls = page.locator("aside").last();
+    const canvasBox = await scene.boundingBox(), controlsBox = await controls.boundingBox();
+    assert.ok(canvasBox.x + canvasBox.width <= controlsBox.x + 1, "controls have their own column beside the canvas");
+    await page.setViewportSize({width: 600, height: 720});
+    const narrowScene = await scene.boundingBox(), narrowControls = await controls.boundingBox();
+    assert.ok(narrowScene.y + narrowScene.height <= narrowControls.y + 1, "narrow windows stack the controls beneath the scene");
+    await page.setViewportSize({width: 1280, height: 800});
     const results = await page.evaluate(async (task) => {
       const { trial } = await import("./trials.mjs");
       const one = await trial(window.rl, task, 37),
@@ -90,8 +98,10 @@ async function run() {
       true,
       "identical seeds and weights reproduce each physics tick",
     );
-    if (process.env.STUDIO_CANDIDATE)
+    if (process.env.STUDIO_CANDIDATE) {
       await page.locator("#model").setInputFiles(process.env.STUDIO_CANDIDATE);
+      await page.locator("#models").filter({ hasText: path.basename(process.env.STUDIO_CANDIDATE) }).waitFor();
+    }
     await start.click();
     await page.getByText(/Tests saved/).waitFor({ timeout: 90000 });
     const report = await page.locator("#results").innerText();
