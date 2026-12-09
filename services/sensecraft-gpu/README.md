@@ -4,7 +4,7 @@ A Studio service for single-GPU AutoDL Pro jobs. The API owns job history and ar
 
 ## Prepare a release
 
-From a trusted Microduck RL checkout, run `git archive --format=tar.gz HEAD > /path/to/sensecraft-gpu/bundle.tar.gz`. Include the project at archive root with its uv.lock, assets, scripts/export.py and registered tasks. The service pins the digest on submit. Keep the mounted bundle immutable until outstanding jobs finish. A prepared CUDA training image with Python, curl, bash, sshd and uv reduces paid startup time. The public-image bootstrap also looks for AutoDL's Miniconda and installs uv if necessary.
+From a trusted Microduck RL checkout, run `git archive --format=tar.gz HEAD > /path/to/sensecraft-gpu/bundle.tar.gz`. Include the project at archive root with its uv.lock, assets, scripts/export.py and registered tasks. Set `TRAINING_BUNDLE_HOST` when the archive lives outside the Compose directory. The service pins the digest on submit. Keep the mounted bundle immutable until outstanding jobs finish. A prepared CUDA training image with Python, curl, bash, sshd and uv reduces paid startup time. The public-image bootstrap also looks for AutoDL's Miniconda and installs uv if necessary.
 
 Create a private .env on the server (mode 0600). Replace the placeholders with independent credentials and the selected specs. Each Studio token identifies one owner.
 

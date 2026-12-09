@@ -12,7 +12,7 @@ services:
     environment: *common
     restart: unless-stopped
     ports: ["127.0.0.1:7823:7823"]
-    volumes: ["training:/data", "./bundle.tar.gz:/bundle.tar.gz:ro"]
+    volumes: ["training:/data", "${TRAINING_BUNDLE_HOST:-./bundle.tar.gz}:/bundle.tar.gz:ro"]
   worker:
     build: .
     environment:
@@ -26,6 +26,6 @@ services:
     network_mode: "service:api"
     depends_on: [api]
     command: ["python", "worker.py"]
-    volumes: ["training:/data", "./bundle.tar.gz:/bundle.tar.gz:ro"]
+    volumes: ["training:/data", "${TRAINING_BUNDLE_HOST:-./bundle.tar.gz}:/bundle.tar.gz:ro"]
 volumes:
   training:
