@@ -154,7 +154,7 @@ The studio orchestrates Python MuJoCo; it does not reimplement physics or
 rendering. Two entry points share the twin
 ([`simulation.md`](simulation.md) owns the seam).
 
-The Simulate panel bundles a pinned build of the Pollen Robotics Microduck Simulator. The scene can load a local ONNX file or read an ONNX library entry by ID through the desktop shell. The official loader validates inference before replacing the walk, sit/stand or episodic slot. Checkpoint handoffs open the native viewer. **ONNX inference**
+The Simulate panel bundles a pinned build of the Pollen Robotics Microduck Simulator. The scene can load a local ONNX file or read an ONNX library entry by ID through the desktop shell. The official loader validates inference before replacing the walk, sit/stand or episodic slot. Explicit-state LSTM graphs consume the preceding tick’s hidden and cell tensors, reset at episode boundaries. R ends a running local trick early. At exit the official walker takes over if upright, otherwise the existing stand recovery runs from the current pose. Checkpoint handoffs open the native viewer. **ONNX inference**
 shows the six robot policy slots — walking, standing, sit/stand, ground pick,
 left kick and right kick — as illustrated cards. A per-slot menu offers the
 official default, the local records whose task matches that slot, and a restore

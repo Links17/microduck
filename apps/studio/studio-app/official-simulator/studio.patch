@@ -1,8 +1,52 @@
 diff --git a/app/src/game/custom-policy.js b/app/src/game/custom-policy.js
-index dae77e8..5d9b9bf 100644
+index dae77e8..d78eb1b 100644
 --- a/app/src/game/custom-policy.js
 +++ b/app/src/game/custom-policy.js
-@@ -280,11 +280,12 @@ async function fetchOrThrow(url, what) {
+@@ -229,6 +229,43 @@ export function scriptCommandAt(script, t, out) {
+   return out;
+ }
+ 
++// Adapt explicit LSTM state to the same per-tick interface as a feed-forward policy.
++export function controlSession(ort, session) {
++  if (session.inputNames.length === 1 && session.outputNames.length === 1) return session;
++  const inputs = ["obs", "h_in", "c_in"];
++  const outputs = ["actions", "h_out", "c_out"];
++  if (session.inputNames.length !== 3 || session.outputNames.length !== 3 ||
++      !inputs.every(name => session.inputNames.includes(name)) ||
++      !outputs.every(name => session.outputNames.includes(name))) {
++    throw new Error("Expected a feed-forward policy or explicit obs/h_in/c_in LSTM state");
++  }
++  const shapes = ["h", "c"].map(key => {
++    const input = session.inputMetadata.find(x => x.name === key + "_in");
++    const output = session.outputMetadata.find(x => x.name === key + "_out");
++    const dims = input?.shape;
++    if (input?.type !== "float32" || output?.type !== "float32" || dims?.length !== 3 ||
++        dims[1] !== 1 || !dims.every(n => Number.isSafeInteger(n) && n > 0) ||
++        output.shape.length !== dims.length || !dims.every((n,i) => n === output.shape[i])) {
++      throw new Error("Invalid LSTM state shape: " + key);
++    }
++    return dims;
++  });
++  let state;
++  function reset() {
++    state = shapes.map(shape => new ort.Tensor("float32", new Float32Array(shape.reduce((a,b) => a*b)), shape));
++  }
++  reset();
++  return {
++    inputNames:["obs"], outputNames:["actions"], reset,
++    async run(feeds) {
++      const previous = state;
++      const result = await session.run({...feeds, h_in:previous[0], c_in:previous[1]});
++      if (state === previous) state = [result.h_out, result.c_out];
++      return {actions:result.actions};
++    }
++  };
++}
++
+ // Publish-pipeline smoke run: 1 input / 1 output, a zeros pass plus two
+ // small-noise passes; every output must be [1,14], finite, and the noisy
+ // passes must not produce identical actions (a constant net is a dud).
+@@ -280,11 +317,12 @@ async function fetchOrThrow(url, what) {
  // Result: { kind, slot, name, title, author, academy, ref, actionScale,
  //           durationS, session?, inputName?, outputName?, script? }
  export async function loadCustomPolicy(ref, { ort, onProgress = () => {} } = {}) {
@@ -17,7 +61,7 @@ index dae77e8..5d9b9bf 100644
  
    if (resolved.manifestUrl) {
      onProgress("manifest");
-@@ -302,7 +303,8 @@ export async function loadCustomPolicy(ref, { ort, onProgress = () => {} } = {})
+@@ -302,7 +340,8 @@ export async function loadCustomPolicy(ref, { ort, onProgress = () => {} } = {})
          throw e instanceof TypeError ? new Error(`could not reach the Hub: ${e.message}`) : e;
        }
      }
@@ -27,7 +71,7 @@ index dae77e8..5d9b9bf 100644
        const reason = manifestIncompatibility(manifest);
        if (reason) throw new Error(reason);
        if (typeof manifest.name === "string" && manifest.name) name = manifest.name;
-@@ -310,7 +312,6 @@ export async function loadCustomPolicy(ref, { ort, onProgress = () => {} } = {})
+@@ -310,7 +349,6 @@ export async function loadCustomPolicy(ref, { ort, onProgress = () => {} } = {})
        if (typeof manifest.academy?.author === "string" && manifest.academy.author) {
          author = manifest.academy.author;
        }
@@ -35,7 +79,7 @@ index dae77e8..5d9b9bf 100644
    }
  
    const slot = slotForManifest(manifest);
-@@ -319,7 +320,7 @@ export async function loadCustomPolicy(ref, { ort, onProgress = () => {} } = {})
+@@ -319,7 +357,7 @@ export async function loadCustomPolicy(ref, { ort, onProgress = () => {} } = {})
    // HUD plate text: the Academy prompt when there is one, else the name
    // (descriptions are paragraphs, too long for the chip).
    const title = academy?.prompt || name;
@@ -44,7 +88,7 @@ index dae77e8..5d9b9bf 100644
  
    if (slot === "script") {
      if (!resolved.scriptUrl) throw new Error("script moves need a manifest with a sibling move_script.json");
-@@ -336,8 +337,7 @@ export async function loadCustomPolicy(ref, { ort, onProgress = () => {} } = {})
+@@ -336,8 +374,7 @@ export async function loadCustomPolicy(ref, { ort, onProgress = () => {} } = {})
    }
  
    onProgress("download");
@@ -54,16 +98,98 @@ index dae77e8..5d9b9bf 100644
  
    onProgress("session");
    let session;
+@@ -348,7 +385,9 @@ export async function loadCustomPolicy(ref, { ort, onProgress = () => {} } = {})
+   }
+ 
+   onProgress("validate");
++  session = controlSession(ort, session);
+   await validateSession(ort, session);
++  session.reset?.();
+ 
+   const claimed = Number(manifest?.duration_s ?? manifest?.episode_s ?? manifest?.episode?.duration_s);
+   const durationS = slot === "trick"
+diff --git a/app/src/game/game.js b/app/src/game/game.js
+index 5817b90..80dd0fe 100644
+--- a/app/src/game/game.js
++++ b/app/src/game/game.js
+@@ -674,6 +674,7 @@ async function boot({ scene, camera, renderer }) {
+   }
+ 
+   function resetSim() {
++    customPolicy?.session?.reset?.();
+     // A live grab must not survive a reset: the per-step spring would
+     // immediately yank the respawned duck toward the stale cursor target.
+     endGrabHook();
+@@ -983,6 +984,7 @@ async function boot({ scene, camera, renderer }) {
+     haptics.tick();
+   }
+ 
++  let previousControlSession;
+   async function controlStep() {
+     driveRelief(CTRL_DT); // kinematic terrain, written before the physics steps
+     // Settle phase: ctrl frozen on the pose held at the fall (approximates
+@@ -992,6 +994,8 @@ async function boot({ scene, camera, renderer }) {
+       // all use obs/actions), and the action scale is per-session (official
+       // policies stay at ACTION_SCALE = 1).
+       const session = activeSession();
++      if (session !== previousControlSession) session.reset?.();
++      previousControlSession = session;
+       const feeds = {
+         [session.inputNames[0]]: new ort.Tensor("float32", buildObs(), [1, OBS_SIZE]),
+       };
+@@ -1069,7 +1073,7 @@ async function boot({ scene, camera, renderer }) {
+           resetSim();
+         }
+       }
+-    } else if (death === "fallen") {
++    } else if (death === "fallen" && !rollRun?.custom) {
+       const recoverable = loco === "legs" && mode === "walk" &&
+         !inputLocked && postKickLock === 0 && !standTimer;
+       if (recoverable) {
+@@ -1163,7 +1167,7 @@ async function boot({ scene, camera, renderer }) {
+       // 3 s for the official roll (it should long be over); a custom
+       // trick runs for its manifest duration instead.
+       const expired = rollRun.steps >= rollRun.maxSteps;
+-      if (done || expired) {
++      if ((!rollRun.custom && done) || expired) {
+         const wasCustom = rollRun.custom;
+         rollRun = null;
+         mode = "walk";
+@@ -1171,8 +1175,8 @@ async function boot({ scene, camera, renderer }) {
+         // Timed out mid-roll: don't hand a tipped duck to the walking
+         // policy (it has no get-up skill).
+         if (!upright) {
+-          if (wasCustom) watchdogAbnormalEnd("fallen");
+-          resetSim();
++          if (wasCustom) recovery = { state: "recovering", steps: 0, uprightSteps: 0 };
++          else resetSim();
+         } else haptics.pulse("land"); // rolled through and stuck the landing
+         syncButtons();
+       }
+@@ -1999,7 +2003,11 @@ async function boot({ scene, camera, renderer }) {
+     if (loco !== "legs") return triggerCrouch(srcTag(source));
+     // A community trick / script takes over the R key while it is mounted
+     // (a custom sitstand keeps the sit toggle: it IS the sit policy).
+-    if (customPolicy?.slot === "trick") return triggerRoll(srcTag(source));
++    if (customPolicy?.slot === "trick") {
++      if (rollRun?.custom) rollRun.maxSteps = rollRun.steps;
++      else triggerRoll(srcTag(source));
++      return;
++    }
+     if (customPolicy?.slot === "script") return toggleScript();
+     const sitting = mode === "sitstand" && sitFlag === 1;
+     setMode(sitting ? "walk" : "sit");
 diff --git a/app/src/ui/Hud.jsx b/app/src/ui/Hud.jsx
-index 9b8089c..6f730df 100644
+index 9b8089c..cdf6e98 100644
 --- a/app/src/ui/Hud.jsx
 +++ b/app/src/ui/Hud.jsx
-@@ -1,3 +1,4 @@
+@@ -1,3 +1,5 @@
++import { ShortcutStrip } from "./TitleMenu.jsx";
 +import StudioMoves from "./StudioMoves.jsx";
  // In-game HUD: Back (top-left), pre-order button (top-right, label flips
  // to "Pre-order pack" while rollers are selected - the rollers ship in the
  // accessory pack), quickbar (bottom-left: colour palette + loco switch),
-@@ -621,7 +622,7 @@ export default function Hud() {
+@@ -621,9 +623,12 @@ export default function Hud() {
    return (
      <>
        <BackButton />
@@ -71,7 +197,12 @@ index 9b8089c..6f730df 100644
 +      <StudioMoves />
        {!touchMode && (
          <>
++          <ShortcutStrip live sx={{position:"fixed", bottom:"4.8rem", left:0, right:0,
++            zIndex:9, pointerEvents:"none", mt:0, py:"0.55rem", background:"rgba(12,12,15,0.82)",
++            "& p":{mt:"0.35rem",color:"rgba(255,255,255,0.62)"}}}/>
            <Quickbar />
+           <Telemetry />
+           <OsdLoad />
 diff --git a/app/src/ui/StudioMoves.css b/app/src/ui/StudioMoves.css
 new file mode 100644
 index 0000000..3dab5b3
@@ -113,7 +244,7 @@ index 0000000..3dab5b3
 +.studio-moves :focus-visible,.move-file:focus-within {outline:2px solid #eeb56c; outline-offset:2px}
 diff --git a/app/src/ui/StudioMoves.jsx b/app/src/ui/StudioMoves.jsx
 new file mode 100644
-index 0000000..d9c21b0
+index 0000000..385d295
 --- /dev/null
 +++ b/app/src/ui/StudioMoves.jsx
 @@ -0,0 +1,72 @@
@@ -183,14 +314,14 @@ index 0000000..d9c21b0
 +      {failure && <output role="alert">{failure}</output>}
 +      {active && <div className="move-active">
 +        <span title={policy.name}>{policy.name}</span>
-+        {policy.slot === "trick" && <kbd title={t("按 R 执行","Press R to run")}>R</kbd>}
++        {policy.slot === "trick" && <kbd title={t("按 R 开始，再按 R 收势","Press R to start or finish")}>R</kbd>}
 +        <button type="button" onClick={() => gameApi.clearCustomPolicy()}>{t("恢复官方动作","Restore default")}</button>
 +      </div>}
 +    </fieldset>
 +  </details>;
 +}
 diff --git a/app/src/ui/TitleMenu.jsx b/app/src/ui/TitleMenu.jsx
-index c579860..53f6cb2 100644
+index c579860..471987e 100644
 --- a/app/src/ui/TitleMenu.jsx
 +++ b/app/src/ui/TitleMenu.jsx
 @@ -17,7 +17,6 @@ import { playConfirmBloop } from "../game/audio.js";
@@ -201,7 +332,33 @@ index c579860..53f6cb2 100644
  import { readLayoutMap, resolveKeycaps } from "./keyboard-layout.js";
  
  const rowIn = keyframes`
-@@ -456,7 +455,6 @@ export default function TitleMenu() {
+@@ -159,7 +158,7 @@ export default function TitleMenu() {
+   const prevOpen = useRef(menuOpen);
+   // A plugged-in gamepad wins over the touch tutorial.
+   const tutorialVariant = padConnected ? "pad" : touchMode ? "touch" : "kb";
+-  const { labels, moveHint } = useKeycaps(tutorialVariant === "kb");
++
+ 
+   // Touch devices and narrow (mobile-sized) screens skip the 3D stage
+   // entirely: no duck column, and the GLB is never even downloaded. The
+@@ -336,16 +335,6 @@ export default function TitleMenu() {
+ 
+   if (!menuOpen && !closing) return null;
+ 
+-  // Letter keycaps resolved for the active layout (QWERTY fallback).
+-  const shortcuts =
+-    tutorialVariant === "kb"
+-      ? SHORTCUTS.kb.map((t) =>
+-          t.codes ? { ...t, caps: t.codes.map((code) => labels[code]) } : t,
+-        )
+-      : SHORTCUTS[tutorialVariant];
+-  // The strip's footnote names the letter movement cluster for the active
+-  // layout too ("ZQSD works too" reads wrong on QWERTY and Dvorak).
+-  const kbHint = `${moveHint.replace(/^arrows or /, "")} works too \u00b7 drag to orbit \u00b7 scroll to zoom`;
+   const ctaLabel = entered ? "Resume" : "Waddle in";
+   // Blinking key prompt under the CTA; touch has no key to press.
+   const enterHint = padConnected ? "press A" : touchMode ? null : "press Enter";
+@@ -456,7 +445,6 @@ export default function TitleMenu() {
  
        {/* The in-game HUD's shop plate, verbatim: same component, same
            fixed spot, so pausing never swaps it for a lookalike. */}
@@ -209,12 +366,80 @@ index c579860..53f6cb2 100644
  
        {/* Loading gate: one centered spinner on bare ink until logo,
            fonts, the duck stage's assets and the game boot are all in -
+@@ -672,6 +660,28 @@ export default function TitleMenu() {
+       {/* Bottom cheat strip: every move on one wrapping line, arcade
+           instruction-card style. Reference material, not the main event -
+           it sits at the screen's bottom edge, out of the CTA's way. */}
++      <ShortcutStrip tutorialVariant={tutorialVariant} sx={row(0.5)} />
++      </>
++      )}
++    </Box>
++  );
++}
++
++export function ShortcutStrip({tutorialVariant="kb", live=false, sx={}}) {
++  const { labels, moveHint } = useKeycaps(tutorialVariant === "kb");
++  const loco = useGame(s => s.loco);
++  const slot = useGame(s => s.customPolicy?.slot);
++  // Letter keycaps resolved for the active layout (QWERTY fallback).
++  const shortcuts =
++    tutorialVariant === "kb"
++      ? SHORTCUTS.kb.map((t) =>
++          t.codes ? { ...t, caps: t.codes.map((code) => labels[code]) } : t,
++        )
++      : SHORTCUTS[tutorialVariant];
++  // The strip's footnote names the letter movement cluster for the active
++  // layout too ("ZQSD works too" reads wrong on QWERTY and Dvorak).
++  const kbHint = `${moveHint.replace(/^arrows or /, "")} works too \u00b7 drag to orbit \u00b7 scroll to zoom`;
++  return (
+       <Box
+         sx={{
+           position: "relative",
+@@ -680,7 +690,7 @@ export default function TitleMenu() {
+           mt: "1.2rem",
+           pt: "1.15rem",
+           borderTop: "1px solid rgba(255, 255, 255, 0.08)",
+-          ...row(0.5),
++          ...sx,
+         }}
+       >
+         <Box
+@@ -699,9 +709,9 @@ export default function TitleMenu() {
+             },
+           }}
+         >
+-          {shortcuts.map((s) => (
++          {shortcuts.filter(s => !live || loco !== "rollers" || !["Kick","Pick up"].includes(s.name)).map((s) => (
+             <Box
+-              key={s.name}
++              key={s.name === "Sit" && live ? (loco === "rollers" ? "Crouch" : slot === "trick" ? "Start / Finish" : "Sit / Stand") : s.name}
+               sx={{
+                 display: "inline-flex",
+                 alignItems: "center",
+@@ -724,7 +734,7 @@ export default function TitleMenu() {
+                   color: "rgba(255, 255, 255, 0.88)",
+                 }}
+               >
+-                {s.name}
++                {s.name === "Sit" && live ? (loco === "rollers" ? "Crouch" : slot === "trick" ? "Start / Finish" : "Sit / Stand") : s.name}
+               </Box>
+             </Box>
+           ))}
+@@ -744,8 +754,5 @@ export default function TitleMenu() {
+           {tutorialVariant === "kb" ? kbHint : HINTS[tutorialVariant]}
+         </Typography>
+       </Box>
+-      </>
+-      )}
+-    </Box>
+   );
+ }
 diff --git a/app/test/studio-policy.test.js b/app/test/studio-policy.test.js
 new file mode 100644
-index 0000000..acd7f4e
+index 0000000..6f364f6
 --- /dev/null
 +++ b/app/test/studio-policy.test.js
-@@ -0,0 +1,14 @@
+@@ -0,0 +1,32 @@
 +import test from "node:test";
 +import assert from "node:assert/strict";
 +import { loadCustomPolicy } from "../src/game/custom-policy.js";
@@ -228,4 +453,22 @@ index 0000000..acd7f4e
 +  } } };
 +  await assert.rejects(loadCustomPolicy({bytes, manifest:{name:"roll", kind:"episodic"}}, {ort}), /not a loadable ONNX model/);
 +  assert.equal(received, bytes);
++});
++
++test("LSTM carries state between control ticks and clears it on reset", async () => {
++  const { controlSession } = await import("../src/game/custom-policy.js");
++  class Tensor { constructor(type,data,dims) { Object.assign(this,{type,data,dims}); } }
++  const meta = name => ({name,type:"float32",shape:[1,1,2]});
++  const session = { inputNames:["obs","h_in","c_in"], outputNames:["actions","h_out","c_out"],
++    inputMetadata:["h_in","c_in"].map(meta), outputMetadata:["h_out","c_out"].map(meta),
++    async run({h_in,c_in}) {
++      const next = value => new Tensor("float32",value.data.map(x=>x+1),value.dims);
++      return {actions:h_in,h_out:next(h_in),c_out:next(c_in)};
++    }
++  };
++  const policy = controlSession({Tensor},session);
++  assert.equal((await policy.run({})).actions.data[0],0);
++  assert.equal((await policy.run({})).actions.data[0],1);
++  policy.reset();
++  assert.equal((await policy.run({})).actions.data[0],0);
 +});
