@@ -2,10 +2,12 @@
 
 `exact` = same capability and observable behaviour; `approx` = same flow, different mechanism; `out` = deliberately not in v1.
 
+Visual difference percentages below are historical measurements of the WonderRL-style build. The current visual reference is the Pollen simulator, described in the [Studio design](../../docs/design/studio-app-design.md).
+
 | WonderRL capability | Evidence | Studio v1 |
 |---|---|---|
 | Workbench shell, four panels, page transitions, Connect dialog | AOT modules `workbench_*`, `wonder_page_*`; `ui/src/{app,panel}.rs` | exact (train, models, simulate, deploy; connection opens from the rail's status button) |
-| Design system, light/dark, custom title bar | AOT modules `wonder_palette/theme/controls`; `ui/style.css`, `tauri.conf.json` | approx (tokens, light/dark, overlay title bar with native traffic lights) |
+| Design system, light/dark, custom title bar | Pollen simulator comic controls and HUD, `ui/pollen.css`, `tests/pollen-theme.cjs` | Studio visual adaptation with light/dark themes and a native macOS title bar |
 | Chinese interface, English toggle | AOT UTF-16 string pool | exact |
 | Product selection (WonderDuck) | `wonder_product*`, asset `products/microduck.png`; `ui/src/product.rs` | exact (one Microduck card; enter and back) |
 | Login, register, forgot password, avatar | `auth_*`, `account_*`, `avatar_picker`; `src-tauri/src/profile.rs` | approx (local profile name only; Hiwonder accounts out) |

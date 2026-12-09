@@ -69,6 +69,7 @@ async function run() {
       null,
       { timeout: 90000 },
     );
+    assert.equal(await start.evaluate(el => getComputedStyle(el).backgroundColor), "rgb(255, 122, 47)");
     const results = await page.evaluate(async (task) => {
       const { trial } = await import("./trials.mjs");
       const one = await trial(window.rl, task, 37),

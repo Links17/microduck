@@ -16,6 +16,10 @@ Hiwonder's WonderRL, audited in `apps/studio/PARITY.md`. Branding, assets and
 copy are Microduck's; the parity matrix is the contract, not a claim of
 byte-identical UI.
 
+## Workbench appearance
+
+The desktop shell, simulation action loader and behavior laboratory share the palette and controls in [pollen.css](../../apps/studio/studio-app/ui/pollen.css). Pollen’s simulator uses Anton for display text, system type for prose, and monospace for readouts. Studio bundles Anton for offline use and falls back to system Chinese fonts. Orange primary controls have an ink keyline and a hard offset shadow that retracts when pressed. Yellow identifies the active workbench page. Focus outlines, disabled controls and reduced motion work in both themes. [Pollen simulator controls](https://huggingface.co/spaces/pollen-robotics/microduck-simulator/blob/a0d6bdcb515a73dbcae72ef6b5d281f18cf5da7d/app/src/ui/comic.jsx)
+
 ## Layers and folders
 
 The app is four crates with a one-way dependency direction: `studio-app` (Tauri + Leptos) →

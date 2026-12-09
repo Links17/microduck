@@ -68,7 +68,6 @@ pub fn ProductSelect(
             </header>
 
             <main class="product-main">
-                <p class="product-eyebrow">{move || catalog(locale.get()).products.choose}</p>
                 <h1 class="product-title">{move || catalog(locale.get()).products.choose}</h1>
                 <p class="note product-hint">{move || catalog(locale.get()).products.hint}</p>
 

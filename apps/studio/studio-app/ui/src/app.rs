@@ -115,7 +115,7 @@ pub fn App() -> impl IntoView {
     };
 
     view! {
-        <div class="studio" class:dark=move || theme.get() == Theme::Dark>
+        <div class="studio" lang=move || locale.get().pick("zh-CN", "en") class:dark=move || theme.get() == Theme::Dark>
             {move || if !entered.get() {
                 view! {
                     <ProductSelect

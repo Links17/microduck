@@ -24,10 +24,16 @@ if [ ! -d "$bundle" ]; then
 fi
 mkdir -p "$TRUNK_STAGING_DIR/official-simulator"
 cp -R "$bundle/." "$TRUNK_STAGING_DIR/official-simulator/"
-cp "$here/teach-preview.js" "$here/behavior.mjs" "$here/trials.mjs" "$here/laboratory.mjs" "$here/laboratory.css" "$TRUNK_STAGING_DIR/official-simulator/"
+cp -R "$here/../ui/fonts" "$TRUNK_STAGING_DIR/official-simulator/"
+cp "$here/../ui/pollen.css" "$here/teach-preview.js" "$here/behavior.mjs" "$here/trials.mjs" "$here/laboratory.mjs" "$here/laboratory.css" "$TRUNK_STAGING_DIR/official-simulator/"
 python3 - "$TRUNK_STAGING_DIR/official-simulator/index.html" <<'PY'
 from pathlib import Path
+import re
 import sys
 page = Path(sys.argv[1])
-page.write_text(page.read_text().replace('</body>', '<script type="module" src="./teach-preview.js"></script><script type="module" src="./laboratory.mjs"></script></body>'))
+# The desktop bundle supplies the same OFL font without a network request.
+html = re.sub(r'<link\b[^>]*href="https://fonts\.(?:googleapis|gstatic)\.com[^"]*"[^>]*>', '', page.read_text())
+html = html.replace('</head>', '<link rel="stylesheet" href="./pollen.css"></head>')
+scripts = '<script type="module" src="./teach-preview.js"></script><script type="module" src="./laboratory.mjs"></script>'
+page.write_text(html.replace('</body>', scripts + '</body>'))
 PY

@@ -29,6 +29,9 @@ async function run() {
     await page.goto(base + "&model=training-run");
     await page.getByRole("option", {name:"cloud-policy"}).waitFor({state:"attached"});
     assert.equal(await page.getByLabel("动作类型").inputValue(), "walk");
+    const moves = page.locator(".studio-moves");
+    assert.equal(await moves.evaluate(el => getComputedStyle(el).borderTopLeftRadius), "0px");
+    assert.equal(await page.evaluate(async () => (await document.fonts.load("16px Anton")).length), 1);
     await page.goto(base);
     await page.waitForFunction(() => window.rl?.sessions.walk && !window.rl.inputLocked, null, { timeout: 90000 });
     await page.getByText("Sit / Stand", {exact:true}).waitFor();

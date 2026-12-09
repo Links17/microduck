@@ -1,0 +1,175 @@
+/* Studio's presentation across the desktop, the simulator overlay and the
+   behavior laboratory shadow root. Pollen's comic.jsx owns the reference. */
+@font-face {
+  font-family: Anton;
+  src: url("./fonts/Anton.ttf") format("truetype");
+  font-weight: 400;
+  font-display: swap;
+}
+.studio, .studio-moves, :host {
+  --print-ink: #101018;
+  --print-paper: #faf8f2;
+  --print-yellow: #ffd23f;
+  --accent: #ff7a2f;
+  --accent-ink: var(--print-ink);
+  --display: Anton, "Arial Narrow", Impact, "PingFang SC", sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --bg: var(--print-paper);
+  --surface: #fffefa;
+  --surface-2: #f0ede4;
+  --surface-3: #e4e0d5;
+  --text: var(--print-ink);
+  --muted: #54545c;
+  --faint: #65656f;
+  --border: #bdb9b0;
+  --border-strong: #74727a;
+  --accent-strong: #a13d0b;
+  --accent-soft: color-mix(in srgb, var(--accent) 16%, var(--surface));
+  --danger: #aa2c32;
+  --frame: var(--surface-3);
+  --rail: var(--surface);
+  --menu: var(--surface);
+  --shadow: 2px 2px 0 var(--border);
+  --plate: var(--print-ink);
+  --radius: 4px;
+  --radius-sm: 3px;
+  color-scheme: light;
+}
+
+.studio.dark, .studio-moves, :host(:not([data-theme="light"])) {
+  --bg: #08080c;
+  --surface: var(--print-ink);
+  --surface-2: #20202a;
+  --surface-3: #2e2e39;
+  --text: var(--print-paper);
+  --muted: #b9b7c1;
+  --faint: #9e9ca7;
+  --border: #41414c;
+  --border-strong: #777782;
+  --accent-strong: #ff985e;
+  --danger: #ff9188;
+  --frame: #08080c;
+  --plate: #ff2fa8;
+  color-scheme: dark;
+}
+
+.studio :is(h1, h2, .brand-name, .rail-name, .rail-label, .product-name strong),
+details.studio-moves summary, :host strong {
+  font-family: var(--display);
+  font-weight: 600;
+  letter-spacing: .025em;
+}
+.studio :is(h1, .rail-label) { text-transform: uppercase; }
+.studio :is(.model-hash, .fact-label, .keycap, .endpoint, .fps, .badge, .deploy-tag, .run-state) {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.studio :is(.rail, .stage, .product-card, .product-art, .rail-product, .official-simulator,
+  .simulation-modes, .segmented, .segment, .slot-card, .deploy-address, .train-detail,
+  .model-detail, .model-sidebar, .train-provider, .chip, .custom-action-bar, .controls-bar) {
+  border-radius: 0;
+}
+.studio .product-screen { background: var(--bg); }
+.studio .product-card, .studio .modal-panel {
+  background: var(--surface);
+  border: 2px solid var(--text);
+  box-shadow: 5px 5px 0 var(--accent);
+  border-radius: 0;
+}
+.studio .product-art { background: var(--surface-2); }
+.studio .rail { border-inline-end: 1px solid var(--border); }
+.studio .rail-item {
+  border: 2px solid transparent;
+  border-radius: 0;
+  color: var(--muted);
+}
+.studio .rail-item:hover { background: var(--surface-2); color: var(--text); }
+.studio .rail-item.active, .studio .segment.active, .studio-moves .move-source button[aria-pressed=true] {
+  background: var(--print-yellow);
+  color: var(--print-ink);
+  border-color: var(--print-ink);
+}
+.studio .rail-item.active .rail-icon { color: inherit; }
+.studio .rail-avatar { background: var(--surface-3); color: var(--text); }
+.studio .modal-backdrop { background: rgb(8 8 12 / 65%); backdrop-filter: none; }
+.studio :is(.secondary, .ghost, .sim-manage, .modal-close, .adv-action) {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+}
+.studio :is(.secondary, .ghost, .sim-manage, .train-provider):hover:enabled {
+  background: var(--surface-2);
+  border-color: var(--text);
+}
+.studio :is(input:not([type=checkbox],[type=range],[type=color],[type=file]), select, textarea, .slot-select) {
+  background-color: var(--surface-2);
+  color: var(--text);
+  border-color: var(--border-strong);
+  border-radius: 3px;
+}
+.studio :is(.slot-menu, .export-task-menu, .account-menu, .checkpoint-menu) {
+  border-radius: 3px;
+  box-shadow: 3px 3px 0 var(--border-strong);
+}
+.studio .model-row.active { background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent); }
+.studio :is(.controls-bar, .fps, .keycap) { background: var(--surface); color: var(--text); }
+.studio .ctl-key { color: var(--text); }
+.studio .ctl-key:hover, .studio .keycap { background: var(--surface-2); }
+.studio :is(.ctl-label, .ctl-field, .ctl-speed-head) { color: var(--muted); }
+.studio .ctl-speed-head strong { color: var(--text); }
+
+details.studio-moves {
+  background: var(--surface);
+  color: var(--text);
+  border: 2px solid var(--border-strong);
+  border-radius: 0;
+  box-shadow: 4px 4px 0 var(--accent);
+}
+.studio-moves .move-source { background: var(--bg); border-radius: 0; }
+.studio-moves .move-source button { border-radius: 0; }
+.studio-moves :is(select, input[type=number], .move-file) {
+  background: var(--surface-2); color: var(--text);
+  border-color: var(--border-strong); border-radius: 3px;
+}
+.studio .primary, .studio-moves .move-load, :host #test {
+  background: var(--accent);
+  color: var(--print-ink);
+  border: 2px solid var(--print-ink);
+  border-radius: 0;
+  box-shadow: 3px 3px 0 var(--plate);
+  font-family: var(--display);
+  font-weight: 600;
+  letter-spacing: .045em;
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+@media (hover: hover) {
+  :is(.studio .primary, .studio-moves .move-load, :host #test):hover:enabled {
+    transform: translate(-1px, -1px);
+    box-shadow: 4px 4px 0 var(--plate);
+  }
+}
+:is(.studio .primary, .studio-moves .move-load, :host #test):active:enabled {
+  transform: translate(3px, 3px);
+  box-shadow: none;
+}
+:is(.studio .primary, .studio-moves .move-load, :host #test):disabled {
+  background: var(--surface-2);
+  color: var(--muted);
+  border-color: var(--border);
+  box-shadow: none;
+  opacity: 1;
+  filter: none;
+}
+.studio :focus-visible, .studio-moves :focus-visible, .studio-moves .move-file:focus-within {
+  outline: 2px dashed var(--text);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.studio .primary, .studio-moves .move-load, :host #test, .studio .product-card) {
+    transition: none;
+  }
+  :is(.studio .primary, .studio-moves .move-load, :host #test, .studio .product-card):is(:hover, :active) {
+    transform: none;
+  }
+}
