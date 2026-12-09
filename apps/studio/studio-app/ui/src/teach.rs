@@ -100,7 +100,7 @@ pub fn Teach(
         <header class="card-head"><h2 id="teach-title">{move||locale.get().pick("教鸭子一个动作","Teach a behavior")}</h2>
            <button class="train-close" disabled=move||busy.get() aria-label=move||locale.get().pick("关闭","Close") on:click=move |_|close.run(())>"×"</button></header>
         <Show when=move||!saved.get().is_empty()><label class="field">{move||locale.get().pick("已保存的方案","Saved plans")}
-          <select disabled=move||busy.get() on:change=move|e|{
+          <select class="studio-choice" disabled=move||busy.get() on:change=move|e|{
             preview.set(false);notice.set(String::new());
             let next=saved.get().into_iter().find(|p|p.id==event_target_value(&e));
             goal.set(next.as_ref().map(|p|p.goal.clone()).unwrap_or_default());plan.set(next);

@@ -8,7 +8,7 @@ const assert = require("node:assert/strict");
 
 async function run() {
   const dist = path.resolve(__dirname, "../ui/dist");
-  const types = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm", ".css": "text/css" };
+  const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm", ".css": "text/css" };
   const server = createServer(async (req, res) => {
     const name = new URL(req.url,"http://localhost").pathname.slice(1) || "index.html";
     if (name.split("/").includes("..")) { res.writeHead(400).end(); return; }
@@ -111,7 +111,16 @@ async function run() {
     await page.getByText("方案已保存").waitFor();
     await page.getByRole("dialog").getByRole("button",{name:"关闭"}).click();
     await teach.click();
-    await page.getByLabel("已保存的方案").selectOption("a".repeat(64));
+    const savedPlans = page.getByLabel("已保存的方案");
+    await savedPlans.click();
+    const choices = page.getByRole("listbox");
+    await choices.getByRole("option", {name:"翻滚"}).waitFor({timeout:2500});
+    await page.keyboard.press("End");
+    await page.keyboard.press("Escape");
+    assert.equal(await goal.inputValue(),"");
+    await savedPlans.press("Enter");
+    await page.keyboard.press("End");
+    await page.keyboard.press("Enter");
     assert.equal(await goal.inputValue(),"翻滚");
     await page.getByRole("button",{name:"配置云训练"}).click();
     assert.equal(await page.getByLabel("训练目标").inputValue(),"Mjlab-Roulade-Flat-MicroDuck");

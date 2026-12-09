@@ -8,7 +8,7 @@ const assert = require("node:assert/strict");
 
 async function run() {
   const dist = path.resolve(__dirname, "../ui/dist");
-  const types = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm", ".css": "text/css" };
+  const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm", ".css": "text/css" };
   const server = createServer(async (req, res) => {
     const name = path.basename(req.url.split("?")[0]) || "index.html";
     try {

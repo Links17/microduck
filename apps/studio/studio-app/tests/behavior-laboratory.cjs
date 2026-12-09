@@ -75,9 +75,27 @@ async function run() {
     const canvasBox = await scene.boundingBox(), controlsBox = await controls.boundingBox();
     assert.ok(canvasBox.x + canvasBox.width <= controlsBox.x + 1, "controls have their own column beside the canvas");
     await page.setViewportSize({width: 600, height: 720});
+    await page.waitForFunction(() => {
+      const canvas = document.querySelector("#root canvas").getBoundingClientRect();
+      const tools = document.querySelector(".laboratory-tools").getBoundingClientRect();
+      return canvas.bottom <= tools.top + 1;
+    });
     const narrowScene = await scene.boundingBox(), narrowControls = await controls.boundingBox();
     assert.ok(narrowScene.y + narrowScene.height <= narrowControls.y + 1, "narrow windows stack the controls beneath the scene");
     await page.setViewportSize({width: 1280, height: 800});
+    if (await page.getByLabel("Starting policy").isVisible()) {
+      const startingPolicy = page.getByLabel("Starting policy");
+      await startingPolicy.click();
+      const menu = page.getByRole("listbox", {name:"Starting policy"});
+      const box = await menu.boundingBox();
+      assert.ok(box && box.y >= 0 && box.y + box.height <= page.viewportSize().height, "lower choices stay within the panel");
+      await menu.getByRole("option", {name:"Learn from demonstrations only"}).click();
+      assert.equal(await startingPolicy.inputValue(), "scratch");
+      await startingPolicy.press("Enter");
+      await page.keyboard.press("Home");
+      await page.keyboard.press("Enter");
+      assert.equal(await startingPolicy.inputValue(), "official");
+    }
     const results = await page.evaluate(async (task) => {
       const { trial } = await import("./trials.mjs");
       const one = await trial(window.rl, task, 37),

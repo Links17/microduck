@@ -205,3 +205,63 @@ body.behavior-workspace {
     grid-template-rows: minmax(0, 36%) minmax(0, 1fr);
   }
 }
+
+/* Choice fields share a trigger and menu across the workbench and the lab. */
+.studio select.studio-choice, :host select.studio-choice {
+  appearance: none;
+  min-height: 38px;
+  width: 100%;
+  min-width: 0;
+  padding: 7px 38px 7px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+  font: 500 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+  color: var(--text);
+  background-color: var(--surface-2);
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position: right 18px center, right 13px center;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.studio select.studio-choice:hover:enabled, :host select.studio-choice:hover:enabled {
+  border-color: var(--text);
+}
+.studio select.studio-choice[aria-expanded=true], :host select.studio-choice[aria-expanded=true] {
+  border-color: var(--accent-strong);
+  box-shadow: inset 3px 0 var(--accent);
+  outline: none;
+}
+.studio select.studio-choice:disabled, :host select.studio-choice:disabled {
+  color: var(--muted); border-color: var(--border); cursor: default;
+}
+.choice-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 4px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+  box-shadow: 3px 3px 0 var(--print-ink);
+  color: var(--text);
+  background: var(--surface);
+  font: 500 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+}
+.choice-menu [role=option] {
+  display: grid; grid-template-columns: 14px minmax(0, 1fr);
+  gap: 8px; align-items: center; min-height: 33px; padding: 6px 9px;
+  overflow-wrap: anywhere; cursor: pointer;
+}
+.choice-menu [role=option]::before { content: ""; }
+.choice-menu [aria-selected=true]::before {
+  width: 9px; height: 5px; border-left: 2px solid; border-bottom: 2px solid; transform: rotate(-45deg);
+}
+.choice-menu .highlight, .choice-menu [role=option]:hover {
+  background: var(--print-yellow);
+  color: var(--print-ink);
+}
+.studio .teach-dialog > .field { display: grid; gap: 6px; color: var(--muted); font-weight: 600; }

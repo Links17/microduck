@@ -32,6 +32,7 @@ async function storage() {
 }
 
 async function mount() {
+  await import("./choice-menu.mjs");
   const lang = (zh, en) => (params.get("lang") === "en" ? en : zh);
   const invoke = window.parent.__TAURI__?.core.invoke;
   const labels = {
@@ -54,7 +55,7 @@ async function mount() {
     <div class="inspector"><fieldset id="fields">
       <section>
         <h2>${lang("行为评测", "Behavior tests")}</h2>
-        <label>${lang("验收目标", "Behavior target")}<select id="task" aria-describedby="criteria"></select></label>
+        <label>${lang("验收目标", "Behavior target")}<select class="studio-choice" id="task" aria-describedby="criteria"></select></label>
         <p id="criteria"></p>
         <label>${lang("候选模型 · 可选 ONNX", "Candidate model · optional ONNX")}
           <span class="file-picker"><input type="file" accept=".onnx" id="model"><span>${lang("选择 ONNX 文件…", "Choose an ONNX file…")}</span></span>
@@ -72,8 +73,8 @@ async function mount() {
         </section>
         <section>
           <h2>${lang("模仿训练", "Imitation training")}</h2>
-          <label>${lang("训练起点", "Starting policy")}<select id="init"><option value="official">${lang("从官方动作开始学", "Transfer official skills")}</option><option value="scratch">${lang("仅从示范学习", "Learn from demonstrations only")}</option></select></label>
-          <div class="training-fields"><label>GPU<select id="gpu"></select></label>
+          <label>${lang("训练起点", "Starting policy")}<select class="studio-choice" id="init"><option value="official">${lang("从官方动作开始学", "Transfer official skills")}</option><option value="scratch">${lang("仅从示范学习", "Learn from demonstrations only")}</option></select></label>
+          <div class="training-fields"><label>GPU<select class="studio-choice" id="gpu"></select></label>
             <label>${lang("学习轮数", "Training epochs")}<input type="number" value="100" min="1" max="100000" id="epochs"></label></div>
           <p id="training-help"></p>
           <button id="train" class="primary" aria-describedby="training-help">${lang("提交付费 GPU 模仿训练", "Submit paid GPU imitation training")}</button>

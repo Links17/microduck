@@ -593,7 +593,7 @@ pub fn TrainPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> 
                <strong>{move || locale.get().pick("训练任务","Training tasks")}</strong>
                <label class="field model-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
                 <input aria-label=move || locale.get().pick("搜索训练任务","Search training tasks") placeholder=move || locale.get().pick("搜索训练任务","Search training tasks") on:input=move |ev|set_query.set(event_target_value(&ev)) /></label>
-               <select aria-label=move || locale.get().pick("任务状态","Task status") on:change=move |ev|set_filter.set(event_target_value(&ev))>
+               <select class="studio-choice" aria-label=move || locale.get().pick("任务状态","Task status") on:change=move |ev|set_filter.set(event_target_value(&ev))>
                 {FILTERS.into_iter().map(|(key,zh,en)|view!{<option value=key>{move ||locale.get().pick(zh,en)}</option>}).collect_view()}
                </select>
                {move ||{
@@ -727,7 +727,7 @@ pub fn TrainPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> 
                         <label class="field">
                             <span>{move || copy.get().task}</span>
                             <div class="field-row">
-                                <select on:change=move |event| set_task.set(event_target_value(&event))>
+                                <select class="studio-choice" on:change=move |event| set_task.set(event_target_value(&event))>
                                     {move || tasks.get().into_iter().map(|id| {
                                         let value = id.clone();
                                         let label = id.clone();

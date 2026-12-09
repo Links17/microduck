@@ -25,7 +25,7 @@ fi
 mkdir -p "$TRUNK_STAGING_DIR/official-simulator"
 cp -R "$bundle/." "$TRUNK_STAGING_DIR/official-simulator/"
 cp -R "$here/../ui/fonts" "$TRUNK_STAGING_DIR/official-simulator/"
-cp "$here/../ui/pollen.css" "$here/teach-preview.js" "$here/behavior.mjs" "$here/trials.mjs" "$here/laboratory.mjs" "$here/laboratory.css" "$TRUNK_STAGING_DIR/official-simulator/"
+cp "$here/../ui/pollen.css" "$here/../ui/choice-menu.mjs" "$here/teach-preview.js" "$here/behavior.mjs" "$here/trials.mjs" "$here/laboratory.mjs" "$here/laboratory.css" "$TRUNK_STAGING_DIR/official-simulator/"
 python3 - "$TRUNK_STAGING_DIR/official-simulator/index.html" <<'PY'
 from pathlib import Path
 import re
