@@ -1,6 +1,8 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -12,24 +14,27 @@ class Provider:
     def __init__(self):
         self.calls = []
         self.status = "running"
-        self.create = None
+        self.create = "pro-test"
+        self.progress = 0.904
+        self.found = "pro-found"
+        self.allocation = None
 
     def call(self, action, args, method="POST"):
         self.calls.append(action)
         if action == "create":
-            self.requested_image = args["image_uuid"]
+            self.allocation = args.copy()
             if isinstance(self.create, Exception):
                 raise self.create
             return self.create
         if action == "snapshot":
-            return {"usage_info": {"download_image_progress": 0.904}}
+            return {"usage_info": {"download_image_progress": self.progress}}
         if action == "status":
             return self.status
         if action == "power_off":
             self.status = "shutdown"
 
     def find(self, name):
-        return "pro-found"
+        return self.found
 
 
 class Lifecycle(unittest.TestCase):
@@ -85,7 +90,9 @@ class Lifecycle(unittest.TestCase):
     def test_new_deployment_keeps_queued_jobs_on_their_submitted_image(self):
         self.w.image = "next-base"
         self.tick()
-        self.assertEqual(self.p.requested_image, "accepted-base")
+        self.assertEqual(self.p.allocation["image_uuid"], "accepted-base")
+        self.assertEqual(self.p.allocation["req_gpu_amount"], 1)
+        self.assertEqual(self.p.allocation["expand_system_disk_by_gb"], 0)
 
     def test_stock_conflict_is_bounded(self):
         self.p.create = Rejected(
@@ -96,6 +103,80 @@ class Lifecycle(unittest.TestCase):
             self.s.update(self.job, retry_at=0)
         self.assertEqual(self.p.calls, ["create"] * 3)
         self.assertEqual(self.s.job(self.job)["phase"], "failed")
+
+    def test_capacity_retry_waits_until_the_reported_retry_time(self):
+        self.p.create = Rejected("InternalError: 当前算力规格暂无库存")
+        now = self.s.job(self.job)["created"] + 1
+        with patch("worker.time.time", return_value=now) as clock:
+            self.tick()
+            clock.return_value = now + 29
+            self.tick()
+            self.assertEqual(self.p.calls, ["create"])
+            clock.return_value = now + 30
+            self.tick()
+            self.assertEqual(self.p.calls, ["create", "create"])
+
+    def test_configured_transient_provider_code_is_retried(self):
+        with patch.dict(os.environ, {"RETRYABLE_CREATE_CODES": "CapacityBusy"}):
+            self.p.create = Rejected("CapacityBusy: try later")
+            self.tick()
+        self.assertEqual(self.s.job(self.job)["phase"], "queued")
+
+    def test_non_stock_provider_rejection_is_terminal(self):
+        self.p.create = Rejected("BadRequest: invalid image")
+        self.tick()
+        self.assertEqual(self.s.job(self.job)["phase"], "failed")
+        self.assertIn("invalid image", self.s.job(self.job)["message"])
+
+    def test_job_keeps_its_full_time_allowance(self):
+        deadline = self.s.job(self.job)["created"] + 3600
+        with patch("worker.time.time", return_value=deadline) as clock:
+            self.tick()
+            self.assertEqual(self.s.job(self.job)["resource"], "allocated")
+            clock.return_value += 1
+            self.tick()
+            self.assertEqual(self.s.job(self.job)["phase"], "failed")
+
+    def test_reconcile_lost_release_response_and_skip_released_instances(self):
+        self.s.update(
+            self.job, phase="completed", resource="releasing", instance="pro-test"
+        )
+        self.p.found = "pro-test"
+        self.p.status = "shutdown"
+        self.tick()
+        self.assertEqual(self.p.calls, ["status", "release"])
+        self.s.update(self.job, resource="releasing")
+        self.p.found = None
+        self.tick()
+        self.tick()
+        self.assertEqual(self.s.job(self.job)["resource"], "released")
+        self.assertEqual(self.p.calls, ["status", "release"])
+
+    def test_cancel_before_allocation_makes_no_provider_calls(self):
+        self.p.found = None
+        self.s.update(self.job, phase="cancelled")
+        self.tick()
+        self.assertEqual(self.s.job(self.job)["resource"], "none")
+        self.assertEqual(self.p.calls, [])
+
+    def test_image_status_tracks_transfer_start_and_completion(self):
+        self.tick()
+        self.p.status = "creating"
+        self.p.progress = 0.0
+        with patch("worker.time.monotonic", return_value=20) as clock:
+            self.tick()
+            self.assertEqual(self.s.job(self.job)["message"], "0.0%")
+            self.p.progress = 1.0
+            clock.return_value = 34
+            self.tick()
+            self.assertEqual(self.s.job(self.job)["phase"], "loading_image")
+            clock.return_value = 35
+            self.tick()
+            self.assertEqual(self.s.job(self.job)["phase"], "starting")
+            self.s.update(self.job, phase="training")
+            clock.return_value = 51
+            self.tick()
+            self.assertEqual(self.p.calls.count("snapshot"), 2)
 
     def test_allocated_gpu_reports_its_image_transfer_before_training(self):
         self.p.create = "pro-test"
