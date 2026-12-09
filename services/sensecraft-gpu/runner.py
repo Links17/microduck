@@ -162,7 +162,7 @@ def main():
         ],
         "Installing locked dependencies and checking CUDA",
     )
-    if spec.get("trainer") == "behavior-cloning-v1":
+    if spec.get("trainer") in ("behavior-cloning-v1", "reference-transfer-v1"):
         os.environ["IMITATION_SPEC"] = json.dumps(spec)
         prepare(
             uv + ["python", str(imitation_script)], "Starting the imitation learner"

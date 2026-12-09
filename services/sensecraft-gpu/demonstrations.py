@@ -1,5 +1,6 @@
 """Owner-scoped demonstration snapshots, recorded at the alpha controller's 50 Hz."""
 
+import base64
 import hashlib
 from contextlib import closing
 from typing import Annotated, Literal
@@ -32,13 +33,31 @@ class Episode(BaseModel):
     frames: list[Frame] = Field(min_length=32, max_length=1200)
 
 
+REFERENCE_DIGESTS = {
+    "walk": "e36332d383997d51401897734cd3e79cf5038406feddb18b4d57ecfb141daa6c",
+    "stand": "1569268713e40deea795dd2922dba50d3621e15a872855408b6b1b125b1c094b",
+    "roll": "3d60da08fc13f29c1b57f41977aa898132c0d60042100149d8e775affcbca32b",
+}
+
+
 class Dataset(BaseModel):
+    references: dict[str, str] | None = None
     version: Literal["microduck-alpha-a0d6bdc-lab-v1"]
     task: Literal["walk", "sequence"]
     episodes: list[Episode] = Field(min_length=2, max_length=16)
 
     @model_validator(mode="after")
     def validate_episodes(self):
+        if self.references is not None:
+            expected = {"walk"} if self.task == "walk" else set(REFERENCE_DIGESTS)
+            if set(self.references) != expected:
+                raise ValueError("Incomplete official reference set")
+            for name, data in self.references.items():
+                if (
+                    hashlib.sha256(base64.b64decode(data, validate=True)).hexdigest()
+                    != REFERENCE_DIGESTS[name]
+                ):
+                    raise ValueError("Unverified reference model")
         seeds = {e.seed for e in self.episodes}
         if len(seeds) != len(self.episodes) or seeds.intersection({37, 73, 109}):
             raise ValueError(
@@ -89,6 +108,11 @@ def routes(s):
                 "INSERT OR IGNORE INTO demonstrations VALUES(?,?,?,?)",
                 (owner, digest, dataset.task, payload),
             )
+            if dataset.references:
+                db.execute(
+                    "INSERT OR IGNORE INTO reference_datasets VALUES(?,?)",
+                    (owner, digest),
+                )
         return {"id": digest}
 
     return router

@@ -168,6 +168,28 @@ class Lifecycle(unittest.TestCase):
         self.assertEqual(self.p.allocation["req_gpu_amount"], 1)
         self.assertEqual(self.p.allocation["expand_system_disk_by_gb"], 0)
 
+    def test_repeated_wake_stock_rejection_waits_on_same_instance(self):
+        self.p.status = "shutdown"
+        self.s.update(
+            self.job,
+            instance="pro-test",
+            resource="resuming",
+            phase="resuming",
+            attempts=3,
+        )
+        original = self.p.call
+
+        def reject(action, args, method="POST"):
+            if action == "power_on":
+                raise Rejected("当前算力规格暂无库存")
+            return original(action, args, method)
+
+        self.p.call = reject
+        self.tick()
+        row = self.s.job(self.job)
+        self.assertEqual((row["phase"], row["instance"]), ("resuming", "pro-test"))
+        self.assertGreater(row["retry_at"], 0)
+
     def test_stock_conflict_is_bounded(self):
         self.p.create = Rejected(
             "InternalError: 当前算力规格暂无库存, 请修改配置或稍等再试"

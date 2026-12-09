@@ -124,7 +124,11 @@ class Scheduler:
             try:
                 self.p.call("power_on", {**args, "payload": "gpu"})
             except Rejected as exc:
-                if "暂无库存" in str(exc) and row["attempts"] < 2:
+                if "暂无库存" in str(exc):
+                    self.s.update(
+                        job,
+                        message="Waiting for GPU capacity; retrying the saved instance",
+                    )
                     return
                 with closing(self.s.db()) as db, db:
                     db.execute(

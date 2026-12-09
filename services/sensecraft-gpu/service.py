@@ -74,6 +74,7 @@ class Service:
               PRIMARY KEY(owner,gpu,image));
             CREATE TABLE IF NOT EXISTS startup(job TEXT PRIMARY KEY,trainer_started_ms INTEGER,
               first_iteration_ms INTEGER,first_iteration_seconds REAL);
+            CREATE TABLE IF NOT EXISTS reference_datasets(owner TEXT,id TEXT,PRIMARY KEY(owner,id));
             CREATE TABLE IF NOT EXISTS demonstrations(owner TEXT, id TEXT, task TEXT, data BLOB, PRIMARY KEY(owner,id));
             CREATE TABLE IF NOT EXISTS plans(id TEXT PRIMARY KEY,owner TEXT NOT NULL,goal TEXT NOT NULL,task TEXT,bundle TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS plans_owner ON plans(owner);
@@ -203,7 +204,13 @@ def create_app(s):
                         raise HTTPException(404, "Demonstration not found")
                     if row["task"] != demonstrations.TASKS[spec.task]:
                         raise HTTPException(409, "Incompatible demonstration task")
-                    data["trainer"] = "behavior-cloning-v1"
+                    reference = db.execute(
+                        "SELECT 1 FROM reference_datasets WHERE owner=? AND id=?",
+                        (owner, spec.demonstration),
+                    ).fetchone()
+                    data["trainer"] = (
+                        "reference-transfer-v1" if reference else "behavior-cloning-v1"
+                    )
                 elif spec.demonstration:
                     raise HTTPException(
                         422, "This task cannot learn from a demonstration"
