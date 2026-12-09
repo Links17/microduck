@@ -4,6 +4,7 @@ import fcntl
 import json
 import logging
 import os
+import secrets
 import shlex
 import signal
 import subprocess
@@ -269,17 +270,22 @@ class Scheduler:
             + job
             + "\n"
         )
+        callback_port = 20000 + secrets.randbelow(40000)
         # The dedicated instance has one job at a time. Reclaim older managed workspaces after reboot.
         script += 'for d in /root/scgpu/*; do [[ "$d" != "$PWD" && ${d##*/} =~ ^[a-f0-9]{32}$ && -f "$d/runner.py" && -d "$d/started" && ! -L "$d" ]] && rm -rf -- "$d"; done\n'
         script += (
-            "cat > imitation.py <<'SCGPU_IMITATION'\n"
+            "cat > imitation.py.tmp <<'SCGPU_IMITATION'\n"
             + Path(__file__).with_name("imitation.py").read_text()
-            + "\nSCGPU_IMITATION\n"
+            + "\nSCGPU_IMITATION\nmv imitation.py.tmp imitation.py\n"
         )
-        script += "cat > runner.py <<'SCGPU_PY'\n" + RUNNER + "\nSCGPU_PY\n"
+        script += (
+            "cat > runner.py.tmp <<'SCGPU_PY'\n"
+            + RUNNER
+            + "\nSCGPU_PY\nmv runner.py.tmp runner.py\n"
+        )
         script += "if test -r /etc/network_turbo; then source /etc/network_turbo >/dev/null 2>&1 || true; fi\nexport NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost\n"
         script += (
-            "export JOB_URL=http://127.0.0.1:17823/agent/"
+            f"echo {callback_port} > callback-port.tmp && mv callback-port.tmp callback-port\nexport JOB_URL=http://127.0.0.1:{callback_port}/agent/"
             + job
             + " JOB_TOKEN="
             + shlex.quote(self.s.capability(job))
@@ -289,7 +295,7 @@ class Scheduler:
             script += (
                 "export WHEEL_MIRROR=" + shlex.quote(os.environ["WHEEL_MIRROR"]) + "\n"
             )
-        script += "if mkdir started 2>/dev/null; then nohup python3 runner.py >runner.log 2>&1 </dev/null & fi\nexec sleep infinity\n"
+        script += "mkdir -p started\nnohup flock -n learner.lock python3 runner.py >>runner.log 2>&1 </dev/null &\nexec sleep infinity\n"
         command = [
             "sshpass",
             "-e",
@@ -308,7 +314,7 @@ class Scheduler:
             "-o",
             "ExitOnForwardFailure=yes",
             "-R",
-            "127.0.0.1:17823:127.0.0.1:" + str(self.port),
+            f"127.0.0.1:{callback_port}:127.0.0.1:{self.port}",
             "-p",
             str(snap["ssh_port"]),
             "root@" + host,

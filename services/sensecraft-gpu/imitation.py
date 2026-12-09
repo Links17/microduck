@@ -122,39 +122,48 @@ def train(spec):
     actor = (TransferActor(references) if references else Actor(inputs)).cuda()
     optimizer = torch.optim.AdamW(actor.parameters(), lr=0.005 if references else 0.001)
     checkpoint = Path("checkpoint.pt")
-    if spec.get("parent_job"):
-        transfer("parent-checkpoint", "-o", str(checkpoint))
-        if digest(checkpoint) != spec["checkpoint_sha"]:
-            raise ValueError("Parent checkpoint checksum mismatch")
-        parent = torch.load(checkpoint, weights_only=True)
-        actor.load_state_dict(parent["actor"])
-        optimizer.load_state_dict(parent["optimizer"])
-    report("training", "Fitting recorded motor actions")
-    for epoch in range(1, spec["iterations"] + 1):
-        for batch in torch.randperm(len(inputs), device="cuda").split(128):
-            loss = (
-                actor.training_loss(inputs[batch], labels[batch])
-                if references
-                else nn.functional.mse_loss(actor(inputs[batch]), labels[batch])
-            )
-            optimizer.zero_grad()
-            loss.backward()
-            optimizer.step()
-        if epoch == 1 or epoch % 25 == 0 or epoch == spec["iterations"]:
-            with torch.no_grad():
-                validation = nn.functional.mse_loss(actor(held), targets).item()
-            if not math.isfinite(validation):
-                raise ValueError("Non-finite held-out action loss")
-            report("training", f"Held-out action MSE {validation:.6f}", epoch)
+    if spec.get("continue_saving") and checkpoint.is_file():
+        saved = torch.load(checkpoint, weights_only=True)
+        actor.load_state_dict(saved["actor"])
+        with torch.no_grad():
+            validation = nn.functional.mse_loss(actor(held), targets).item()
+    else:
+        if spec.get("parent_job"):
+            parent_file = Path("parent.pt")
+            transfer("parent-checkpoint", "-o", str(parent_file))
+            if digest(parent_file) != spec["checkpoint_sha"]:
+                raise ValueError("Parent checkpoint checksum mismatch")
+            parent = torch.load(parent_file, weights_only=True)
+            actor.load_state_dict(parent["actor"])
+            optimizer.load_state_dict(parent["optimizer"])
+        report("training", "Fitting recorded motor actions")
+        for epoch in range(1, spec["iterations"] + 1):
+            for batch in torch.randperm(len(inputs), device="cuda").split(128):
+                loss = (
+                    actor.training_loss(inputs[batch], labels[batch])
+                    if references
+                    else nn.functional.mse_loss(actor(inputs[batch]), labels[batch])
+                )
+                optimizer.zero_grad()
+                loss.backward()
+                optimizer.step()
+            if epoch == 1 or epoch % 25 == 0 or epoch == spec["iterations"]:
+                with torch.no_grad():
+                    validation = nn.functional.mse_loss(actor(held), targets).item()
+                if not math.isfinite(validation):
+                    raise ValueError("Non-finite held-out action loss")
+                report("training", f"Held-out action MSE {validation:.6f}", epoch)
+        torch.save(
+            {
+                "actor": actor.state_dict(),
+                "optimizer": optimizer.state_dict(),
+                "trainer": spec["trainer"],
+                "validation": validation,
+            },
+            checkpoint.with_suffix(".partial"),
+        )
+        checkpoint.with_suffix(".partial").replace(checkpoint)
     report("saving", f"Held-out action MSE {validation:.6f}", spec["iterations"])
-    torch.save(
-        {
-            "actor": actor.state_dict(),
-            "optimizer": optimizer.state_dict(),
-            "trainer": spec["trainer"],
-        },
-        checkpoint,
-    )
     upload("checkpoint.pt", checkpoint)
     path = Path("policy.onnx")
     actor.cpu().eval()

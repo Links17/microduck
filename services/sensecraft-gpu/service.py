@@ -303,7 +303,11 @@ def create_app(s):
 
     @app.get("/agent/{job}/spec")
     def spec(job: str, authorization: str = Header()):
-        return json.loads(s.agent(job, authorization)["spec"])
+        row = s.agent(job, authorization)
+        spec = json.loads(row["spec"])
+        if row["phase"] == "saving" and row["iteration"] == spec["iterations"]:
+            spec["continue_saving"] = True
+        return spec
 
     @app.get("/agent/{job}/demonstration")
     def demonstration(job: str, authorization: str = Header()):

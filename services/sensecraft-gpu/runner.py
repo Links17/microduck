@@ -16,25 +16,35 @@ from urllib.parse import urlparse
 
 BASE = os.environ["JOB_URL"]
 TOKEN = os.environ["JOB_TOKEN"]
+PORT_FILE = Path(__file__).resolve().with_name("callback-port")
 
 
 def transfer(route, *args):
-    return subprocess.check_output(
-        [
+    for attempt in range(30):
+        base = BASE
+        if PORT_FILE.exists():
+            port = int(PORT_FILE.read_text().strip())
+            if not 20000 <= port < 60000:
+                raise ValueError("Invalid callback port")
+            base = f"http://127.0.0.1:{port}" + urlparse(BASE).path
+        command = [
             "curl",
             "-fsS",
             "--connect-timeout",
             "15",
             "--max-time",
             "240",
-            "--retry",
-            "3",
             "-H",
             "Authorization: Bearer " + TOKEN,
             *args,
-            BASE + "/" + route,
+            base + "/" + route,
         ]
-    )
+        try:
+            return subprocess.check_output(command)
+        except subprocess.CalledProcessError as exc:
+            if exc.returncode not in {5, 6, 7, 18, 28, 35, 52, 55, 56} or attempt == 29:
+                raise
+            time.sleep(min(15, 2 ** min(attempt, 4)))
 
 
 def report(phase, message="", iteration=0, **metrics):
