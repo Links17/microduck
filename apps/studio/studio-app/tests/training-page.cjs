@@ -98,7 +98,12 @@ async function run() {
     await detail.getByText("已取消",{exact:true}).waitFor();
     await panel.locator(".model-search input").fill("SenseCraft GPU");
     assert.equal(await list.count(),1);
-    console.log("Training page navigation, validation, retry, local launch, stop, history and filters passed.");
+    await page.locator(".rail-user").click();
+    await page.locator(".account-modal").getByRole("button",{name:"语言"}).click();
+    await page.locator(".account-modal").getByRole("button",{name:"Close"}).click();
+    assert.equal(await panel.locator(".model-search input").inputValue(),"SenseCraft GPU");
+    await detail.getByText("Cancelled",{exact:true}).waitFor();
+    console.log("SSH, local and SenseCraft training, job selection, metrics, filters, cancellation and language switching passed.");
   } finally {
     if (browser) await browser.close();
     server.close();

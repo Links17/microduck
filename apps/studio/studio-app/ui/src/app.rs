@@ -126,7 +126,6 @@ pub fn App() -> impl IntoView {
                     />
                 }.into_any()
             } else {
-                let text = catalog(locale.get());
                 view! {
                     <div class="frame">
                         <aside class="rail">
@@ -134,7 +133,7 @@ pub fn App() -> impl IntoView {
                                 <button
                                     type="button"
                                     class="rail-back"
-                                    aria-label=text.products.back
+                                    aria-label=move || catalog(locale.get()).products.back
                                     on:click=move |_| set_entered.set(false)
                                 >
                                     <svg viewBox="0 0 24 24" aria-hidden="true">
