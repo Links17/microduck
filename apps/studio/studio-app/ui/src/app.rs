@@ -59,6 +59,7 @@ pub fn App() -> impl IntoView {
     let (entered, set_entered) = signal(false);
     let handoff = RwSignal::new(None::<api::ModelRecord>);
     provide_context(handoff);
+    provide_context(crate::teach::OpenTeaching(RwSignal::new(false)));
     let (panel, set_panel) = signal(Panel::Simulate);
     let (connect_open, set_connect_open) = signal(false);
     let (locale, set_locale) = signal(Locale::default());

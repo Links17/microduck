@@ -45,6 +45,18 @@ async function run() {
     await page.waitForFunction(() => window.rl.mode === "walk", null, { timeout: 90000 });
     await page.getByRole("button", { name: "恢复官方动作" }).click();
     assert.equal(await page.evaluate(() => window.rl.customPolicy), null);
+    for (const lesson of ["walk", "roll", "sit"]) {
+      await page.goto(base + "&teach=" + lesson);
+      await page.waitForFunction((lesson) => {
+        const rl = window.rl;
+        if (!rl || rl.customPolicy) return false;
+        if (lesson === "walk") return rl.kbSource.command[0] > 0;
+        if (lesson === "sit") return rl.sitFlag === 1 && rl.mode === "sitstand";
+        return rl.mode === "roll";
+      }, lesson, {timeout:90000});
+      await page.waitForFunction(() => window.rl.mode === "walk" && window.rl.kbSource.command[0] === 0 && !window.rl.sitFlag, null, {timeout:90000});
+    }
+    console.log("Three teaching previews ran the built-in policies and returned to walking mode.");
     console.log("Official scene loaded roulade, executed R, returned to walk and restored its default policy.");
   } finally {
     if (browser) await browser.close();

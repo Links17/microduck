@@ -23,3 +23,10 @@ if [ ! -d "$bundle" ]; then
 fi
 mkdir -p "$TRUNK_STAGING_DIR/official-simulator"
 cp -R "$bundle/." "$TRUNK_STAGING_DIR/official-simulator/"
+cp "$here/teach-preview.js" "$TRUNK_STAGING_DIR/official-simulator/teach-preview.js"
+python3 - "$TRUNK_STAGING_DIR/official-simulator/index.html" <<'PY'
+from pathlib import Path
+import sys
+page = Path(sys.argv[1])
+page.write_text(page.read_text().replace('</body>', '<script type="module" src="./teach-preview.js"></script></body>'))
+PY

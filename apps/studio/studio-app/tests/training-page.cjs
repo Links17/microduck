@@ -36,6 +36,13 @@ async function run() {
             return "ssh://tester@localhost:2222";
           case "training_tasks": return ["Mjlab-Walk-Test"];
           case "gpu_jobs": return managed ? [managed] : [];
+          case "gpu_plans": return JSON.parse(localStorage.getItem("plans") || "[]");
+          case "gpu_resolve_plan":
+          case "gpu_save_plan": {
+            const plan={id:"a".repeat(64),goal:args.goal,task:args.goal==="翻滚"?"Mjlab-Roulade-Flat-MicroDuck":null,bundle:"bundle"};
+            if(command==="gpu_save_plan") localStorage.setItem("plans",JSON.stringify([plan]));
+            return plan;
+          }
           case "gpu_catalog": return {tasks:["Mjlab-Velocity-Flat-MicroDuck","Mjlab-Roulade-Flat-MicroDuck"],gpus:["v-32g-p"]};
           case "gpu_submit":
             managed={...args.spec,id:"1234567890abcdef1234567890abcdef",phase:"training",resource:"allocated",created_ms:2,
@@ -56,8 +63,9 @@ async function run() {
     });
     await page.goto("http://127.0.0.1:"+server.address().port);
     await page.locator(".product-card").click();
-    await page.locator(".rail-item").first().click();
-    const panel=page.locator(".training-panel"), newTask=panel.locator(".model-toolbar button");
+    await page.locator(".sim-console").getByRole("button",{name:"教鸭子一个动作"}).click();
+    await page.getByRole("dialog",{name:"教鸭子一个动作"}).getByRole("button",{name:"关闭"}).click();
+    const panel=page.locator(".training-panel"), newTask=panel.getByRole("button",{name:"新建训练"});
     await panel.locator(".model-empty").waitFor();
     assert.equal(await panel.locator(".train-sidebar select option").count(),10);
     await newTask.click();
@@ -86,6 +94,29 @@ async function run() {
     await panel.locator(".train-detail pre").filter({hasText:"training log"}).waitFor();
     await panel.locator(".train-sidebar select").selectOption("");
     await panel.locator(".model-search input").fill("");
+    const teach=page.getByRole("button",{name:"教鸭子一个动作",exact:true});
+    await teach.click({timeout:3500});
+    const goal=page.getByLabel("我想让鸭子");
+    await goal.fill("翻滚后走一米");
+    await page.getByRole("button",{name:"查看方案"}).click();
+    await page.getByText("当前目录没有完整匹配的任务").waitFor();
+    assert.equal(await page.getByRole("button",{name:"配置云训练"}).count(),0);
+    await goal.fill("翻滚");
+    await page.getByRole("button",{name:"查看方案"}).click();
+    await page.getByRole("button",{name:"预览已有动作"}).click();
+    await page.locator("iframe[title='官方动作预览']").waitFor();
+    assert.equal(await list.count(),1);
+    await page.getByRole("button",{name:"结束预览"}).click();
+    await page.getByRole("button",{name:"保存方案"}).click();
+    await page.getByText("方案已保存").waitFor();
+    await page.getByRole("dialog").getByRole("button",{name:"关闭"}).click();
+    await teach.click();
+    await page.getByLabel("已保存的方案").selectOption("a".repeat(64));
+    assert.equal(await goal.inputValue(),"翻滚");
+    await page.getByRole("button",{name:"配置云训练"}).click();
+    assert.equal(await page.getByLabel("训练目标").inputValue(),"Mjlab-Roulade-Flat-MicroDuck");
+    assert.equal(await list.count(),1);
+    await page.getByRole("dialog").getByRole("button",{name:"关闭"}).click();
     await newTask.click();
     await page.getByRole("button",{name:/SenseCraft GPU/}).click();
     const submitCloud=page.getByRole("button",{name:"提交云训练"});
@@ -107,6 +138,10 @@ async function run() {
     await page.locator(".account-modal").getByRole("button",{name:"Close"}).click();
     assert.equal(await panel.locator(".model-search input").inputValue(),"SenseCraft GPU");
     await detail.getByText("Cancelled",{exact:true}).waitFor();
+    await page.getByRole("button",{name:"Teach a behavior"}).click();
+    await page.getByLabel("Saved plans").selectOption("a".repeat(64));
+    await page.getByRole("heading",{name:"Roulade · Flat terrain"}).waitFor();
+    console.log("Both teaching entry points, unsupported goals, preview, saving, reopening and training configuration passed.");
     console.log("SSH, local and SenseCraft training, job selection, metrics, filters, cancellation and language switching passed.");
   } finally {
     if (browser) await browser.close();

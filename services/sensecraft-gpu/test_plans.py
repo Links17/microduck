@@ -49,6 +49,11 @@ class TeachingPlans(unittest.TestCase):
         ]:
             self.assertIsNone(self.post("plans/resolve", goal=goal).json()["task"])
         first = self.post("plans", goal="翻滚").json()
+        # A saved Chinese plan from an earlier deployment must keep its job reference.
+        self.assertEqual(
+            first["id"],
+            "3f82cf794e57fed250baef37d04f5538644a715d0279bc55f6f05c44274f2f9f",
+        )
         self.assertEqual(self.post("plans", goal="翻滚").json()["id"], first["id"])
         changed = self.post("plans", goal="向前走").json()
         self.assertNotEqual(first["id"], changed["id"])

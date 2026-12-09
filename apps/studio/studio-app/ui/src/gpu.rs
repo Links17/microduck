@@ -35,7 +35,7 @@ fn gpu_label(spec: &str) -> &str {
     }
 }
 
-fn task_label(locale: Locale, id: &str) -> String {
+pub(crate) fn task_label(locale: Locale, id: &str) -> String {
     let mut parts = id.split('-');
     if parts.next() != Some("Mjlab") {
         return id.to_owned();
@@ -96,6 +96,7 @@ pub fn phase_label(locale: Locale, phase: &str) -> &str {
 
 #[component]
 pub fn GpuConfigure(
+    plan: Option<studio_core::cloud::TeachingPlan>,
     locale: ReadSignal<Locale>,
     close: Callback<()>,
     created: Callback<Job>,
@@ -104,6 +105,9 @@ pub fn GpuConfigure(
         tasks: vec![],
         gpus: vec![],
     });
+    let planned_task = plan.as_ref().and_then(|p| p.task.clone());
+    let from_plan = plan.is_some();
+    let plan_id = StoredValue::new(plan.as_ref().map(|p| p.id.clone()));
     let task = RwSignal::new(String::new());
     let gpu = RwSignal::new(String::new());
     let iterations = RwSignal::new("100".to_string());
@@ -114,6 +118,21 @@ pub fn GpuConfigure(
     spawn_local(async move {
         match tauri::invoke_no_args::<Catalog>("gpu_catalog").await {
             Ok(c) => {
+                if let Some(id) = planned_task {
+                    if c.tasks.contains(&id) {
+                        task.set(id);
+                    } else {
+                        notice.set(
+                            locale
+                                .get()
+                                .pick(
+                                    "此方案已不在当前训练目录中",
+                                    "This plan is unavailable in this catalog",
+                                )
+                                .into(),
+                        );
+                    }
+                }
                 gpu.set(c.gpus.first().cloned().unwrap_or_default());
                 catalog.set(c);
             }
@@ -143,6 +162,7 @@ pub fn GpuConfigure(
         key.set(Some((signature, id.clone())));
         busy.set(true);
         let spec = Submission {
+            plan_id: plan_id.get_value(),
             key: id,
             task: task.get(),
             gpu: gpu.get(),
@@ -164,11 +184,12 @@ pub fn GpuConfigure(
         <header class="card-head"><h2 id="gpu-title">"SenseCraft GPU"</h2><button type="button" class="train-close" aria-label=move||locale.get().pick("关闭","Close") disabled=move||busy.get() on:click=move |_|close.run(())>"×"</button></header>
         <div class="train-managed-fields">
         <label class="field"> {move||locale.get().pick("训练目标","Training objective")}
-        <select on:change=move|e|task.set(event_target_value(&e))><option value="" disabled selected>{move||locale.get().pick("选择要训练的动作","Choose a behavior")}</option>{move||catalog.get().tasks.into_iter().map(|v|{let label=task_label(locale.get(), &v);view!{<option value=v>{label}</option>}}).collect_view()}</select></label>
+        <select disabled=from_plan on:change=move|e|task.set(event_target_value(&e))><option value="" disabled selected=move||task.get().is_empty()>{move||locale.get().pick("选择要训练的动作","Choose a behavior")}</option>{move||catalog.get().tasks.into_iter().map(|v|{let label=task_label(locale.get(), &v);let id=v.clone();view!{<option value=v selected=move||task.get()==id>{label}</option>}}).collect_view()}</select></label>
         <label class="field">"GPU × 1"<select on:change=move|e|gpu.set(event_target_value(&e))>{move||catalog.get().gpus.into_iter().map(|v|{let label=gpu_label(&v).to_owned();view!{<option value=v>{label}</option>}}).collect_view()}</select></label>
         <label class="field">{move||locale.get().pick("迭代次数","Iterations")}<input type="number" min="1" prop:value=move||iterations.get() on:input=move|e|iterations.set(event_target_value(&e)) /></label>
         <label class="field">{move||locale.get().pick("并行环境","Environments")}<input type="number" min="1" prop:value=move||envs.get() on:input=move|e|envs.set(event_target_value(&e)) /></label>
         </div>
+        {from_plan.then(||view!{<p class="note">{move||locale.get().pick("提交后会分配或唤醒付费 GPU。当前没有费用估算。","Submitting allocates or wakes a paid GPU. A cost estimate is currently unavailable.")}</p>})}
         <button class="primary" disabled=move||busy.get()||task.get().is_empty()||gpu.get().is_empty() on:click=submit>{move||locale.get().pick("提交云训练","Submit cloud training")}</button>
         <p class="cloud-error" role="status">{move||notice.get()}</p>
     </section></div>}

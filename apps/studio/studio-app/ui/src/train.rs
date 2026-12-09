@@ -200,7 +200,11 @@ pub fn TrainPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> 
     let gpu_selected = RwSignal::new(None::<String>);
     let manual_selection = RwSignal::new(false);
     let copy = Memo::new(move |_| catalog(locale.get()).train);
-    let (dialog, set_dialog) = signal(None::<TrainDialog>);
+    let open_teaching = expect_context::<crate::teach::OpenTeaching>();
+    let from_sim = open_teaching.0.get_untracked();
+    open_teaching.0.set(false);
+    let (dialog, set_dialog) = signal(from_sim.then_some(TrainDialog::Teach));
+    let teaching_plan = RwSignal::new(None::<studio_core::cloud::TeachingPlan>);
     let (query, set_query) = signal(String::new());
     let (filter, set_filter) = signal(String::new());
     let (selected_id, set_selected_id) = signal(None::<String>);
@@ -554,7 +558,8 @@ pub fn TrainPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> 
     view! {
         <section class="panel models-panel training-panel">
             <div class="model-toolbar"><h1>{move || sheet.get().name}</h1>
-              <button class="primary" on:click=move |_|{set_error.set(None);set_resume_run.set(String::new());set_resume_checkpoint.set(String::new());set_library_path.set(None);set_dialog.set(Some(TrainDialog::Choose));}><span aria-hidden="true">"＋"</span>{move || locale.get().pick("新建训练","New training")}</button>
+              <button class="secondary" on:click=move |_|set_dialog.set(Some(TrainDialog::Teach))>{move||locale.get().pick("教鸭子一个动作","Teach a behavior")}</button>
+              <button class="primary" on:click=move |_|{teaching_plan.set(None);set_error.set(None);set_resume_run.set(String::new());set_resume_checkpoint.set(String::new());set_library_path.set(None);set_dialog.set(Some(TrainDialog::Choose));}><span aria-hidden="true">"＋"</span>{move || locale.get().pick("新建训练","New training")}</button>
             </div>
             <div class="model-columns">
               <aside class="card model-sidebar train-sidebar">
@@ -638,8 +643,11 @@ pub fn TrainPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> 
                 <button class="train-provider" on:click=move |_|local()><strong>{move||locale.get().pick("本机训练","Train locally")}</strong><small>{move||locale.get().pick("使用本地 Python 环境","Use a local Python environment")}</small></button>
               </section></div>
             </Show>
+            <Show when=move||dialog.get()==Some(TrainDialog::Teach)>
+              <crate::teach::Teach locale=locale close=Callback::new(move |_|close()) configure=Callback::new(move |plan|{teaching_plan.set(Some(plan));set_dialog.set(Some(TrainDialog::Managed));})/>
+            </Show>
             <Show when=move||dialog.get()==Some(TrainDialog::Managed)>
-              <crate::gpu::GpuConfigure locale=locale close=Callback::new(move |_|close()) created=Callback::new(move |job:studio_core::cloud::Job|{
+              <crate::gpu::GpuConfigure plan=teaching_plan.get_untracked() locale=locale close=Callback::new(move |_|close()) created=Callback::new(move |job:studio_core::cloud::Job|{
                 manual_selection.set(true);set_selected_id.set(None);set_details.set(None);gpu_selected.set(Some(job.id.clone()));
                 gpu_jobs.update(|rows|{rows.retain(|r|r.id!=job.id);rows.insert(0,job);});
                 close();
@@ -777,6 +785,7 @@ pub fn TrainPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> 
 
 #[derive(Clone, Copy, PartialEq)]
 enum TrainDialog {
+    Teach,
     Choose,
     Managed,
     Cloud,

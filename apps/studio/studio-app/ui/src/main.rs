@@ -32,6 +32,8 @@ mod simulate;
 #[cfg(target_arch = "wasm32")]
 mod tauri;
 #[cfg(target_arch = "wasm32")]
+mod teach;
+#[cfg(target_arch = "wasm32")]
 mod theme;
 #[cfg(target_arch = "wasm32")]
 mod train;

@@ -225,6 +225,7 @@ fn slot_of(model: ResolvedModel) -> ViewerSlot {
 
 #[component]
 pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> impl IntoView {
+    let open_teaching = expect_context::<crate::teach::OpenTeaching>();
     let copy = Memo::new(move |_| catalog(locale.get()).simulate);
     let (mode, set_mode) = signal(Mode::Onnx);
     let (models, set_models) = signal(Vec::<ModelRecord>::new());
@@ -870,6 +871,7 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
                         aria-pressed=move||local_simulation.get() on:click=move |_|local_simulation.set(true)>
                         {move||locale.get().pick("本地模型仿真","Local model simulation")}
                     </button>
+                    <button type="button" class="segment" on:click=move |_|{open_teaching.0.set(true);set_panel.set(Panel::Train);}>{move||locale.get().pick("教鸭子一个动作","Teach a behavior")}</button>
                 </nav>
             })}
             {move || if !local_simulation.get() && !done.get() && facts.get().is_none() {

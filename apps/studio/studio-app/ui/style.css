@@ -2869,3 +2869,9 @@ button:focus-visible {
 .chart-range { flex-direction:column; text-align:end }
 .run-chart figcaption { grid-column:2; margin-top:4px }
 .train-detail > .run-heading { margin-bottom:16px }
+
+.teach-dialog { width: min(720px, 92vw); max-height: 90vh; overflow: auto; }
+.teach-dialog .field, .teach-dialog .teach-summary { margin: .8rem 0; }
+.teach-summary p { margin: .45rem 0; }
+.teach-actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: .8rem; }
+.teach-preview { display: block; width: 100%; height: min(390px, 46vh); margin-top: .6rem; border: 0; }
