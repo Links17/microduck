@@ -50,7 +50,7 @@ async function run() {
     await page.locator(".product-card").click();
     const simulator=page.locator("iframe.official-simulator");
     assert.equal(await simulator.count(),1);
-    assert.equal(await simulator.getAttribute("src"),"https://pollen-robotics-microduck-simulator.hf.space/");
+    assert.equal(await simulator.getAttribute("src"),"official-simulator/index.html?boot=1");
     await page.getByRole("button",{name:/本地模型仿真|Local model simulation/}).click();
     await page.locator(".sim-picker").waitFor();
     await page.getByRole("button",{name:/官方仿真器|Official simulator/}).click();

@@ -120,8 +120,9 @@ async function run() {
     await dialog.locator(".modal-close").click();
     await rows.last().click();
     await detail.locator(".form-actions button.primary").click();
-    await page.waitForFunction(()=>window.startedRequest?.slots.walking?.path==="/library/two.onnx");
-    assert.equal(await page.evaluate(()=>window.startedRequest.slots.standing ?? null), null);
+    const scene = page.locator("iframe.official-simulator");
+    await scene.waitFor();
+    assert.equal(await scene.getAttribute("src"),"official-simulator/index.html?boot=1&model=two");
     await page.reload();
     await page.locator(".product-card").click();
     await page.locator(".rail-item").nth(1).click();

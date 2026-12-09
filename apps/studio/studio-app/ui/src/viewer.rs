@@ -234,21 +234,30 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
     let bindings = crate::actions::load();
     let (custom, set_custom) = signal(Vec::<(String, String, Option<f64>)>::new());
     let initial = crate::panel::take_model();
-    let local_simulation = RwSignal::new(initial.is_some());
+    let local_simulation = RwSignal::new(
+        initial
+            .as_ref()
+            .is_some_and(|m| m.kind == ModelKind::Checkpoint),
+    );
+    let official_src = StoredValue::new(
+        match initial.as_ref().filter(|m| m.kind == ModelKind::Onnx) {
+            Some(model) => format!("official-simulator/index.html?boot=1&model={}", model.id),
+            None => "official-simulator/index.html?boot=1".to_owned(),
+        },
+    );
     let assigned = initial
         .as_ref()
         .and_then(|m| bindings.as_ref().ok()?.iter().find(|a| a.model == m.id))
         .map(|a| a.binding.clone());
+    let native_action = assigned.is_some();
+    if native_action {
+        local_simulation.set(true);
+    }
     let initial_task = StoredValue::new(
         initial
             .as_ref()
             .and_then(|m| m.task.clone().map(|task| (m.id.clone(), task))),
     );
-    let auto_start = initial.as_ref().is_some_and(|m| m.kind == ModelKind::Onnx);
-    let standalone = assigned.is_none()
-        && initial
-            .as_ref()
-            .is_some_and(|m| m.kind == ModelKind::Onnx && m.slot.is_none() && m.task.is_none());
     if let Some(model) = initial {
         match model.kind {
             ModelKind::Checkpoint => {
@@ -563,11 +572,9 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
                     }
                     match a.binding {
                         crate::actions::Binding::Slot(slot) => {
-                            if !standalone {
-                                set_onnx.update(|slots| {
-                                    slots[slot.index()].get_or_insert(a.model);
-                                });
-                            }
+                            set_onnx.update(|slots| {
+                                slots[slot.index()].get_or_insert(a.model);
+                            });
                         }
                         crate::actions::Binding::Custom { name, seconds } => {
                             custom.push((a.model, name, seconds))
@@ -608,8 +615,8 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
             });
         }
         set_official.set(found.models);
-        if auto_start {
-            start(standalone);
+        if native_action {
+            start(false);
         }
     });
 
@@ -868,7 +875,7 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
             {move || if !local_simulation.get() && !done.get() && facts.get().is_none() {
                 view! {
                     <iframe class="official-simulator" title="Pollen Robotics Microduck Simulator"
-                        src="https://pollen-robotics-microduck-simulator.hf.space/"
+                        src=official_src.get_value()
                         allow="autoplay; fullscreen; gamepad" allowfullscreen=true></iframe>
                 }.into_any()
             } else if done.get() {

@@ -1,0 +1,169 @@
+diff --git a/app/src/game/custom-policy.js b/app/src/game/custom-policy.js
+index dae77e8..5d9b9bf 100644
+--- a/app/src/game/custom-policy.js
++++ b/app/src/game/custom-policy.js
+@@ -280,11 +280,12 @@ async function fetchOrThrow(url, what) {
+ // Result: { kind, slot, name, title, author, academy, ref, actionScale,
+ //           durationS, session?, inputName?, outputName?, script? }
+ export async function loadCustomPolicy(ref, { ort, onProgress = () => {} } = {}) {
+-  const resolved = resolvePolicyRef(ref);
++  const local = ref?.bytes instanceof Uint8Array;
++  const resolved = local ? { name: ref.manifest.name, author: "Studio" } : resolvePolicyRef(ref);
+   let name = resolved.name;
+   let author = resolved.author;
+   let actionScale = 1.0;
+-  let manifest = null;
++  let manifest = local ? ref.manifest : null;
+ 
+   if (resolved.manifestUrl) {
+     onProgress("manifest");
+@@ -302,7 +303,8 @@ export async function loadCustomPolicy(ref, { ort, onProgress = () => {} } = {})
+         throw e instanceof TypeError ? new Error(`could not reach the Hub: ${e.message}`) : e;
+       }
+     }
+-    if (manifest) {
++  }
++  if (manifest) {
+       const reason = manifestIncompatibility(manifest);
+       if (reason) throw new Error(reason);
+       if (typeof manifest.name === "string" && manifest.name) name = manifest.name;
+@@ -310,7 +312,6 @@ export async function loadCustomPolicy(ref, { ort, onProgress = () => {} } = {})
+       if (typeof manifest.academy?.author === "string" && manifest.academy.author) {
+         author = manifest.academy.author;
+       }
+-    }
+   }
+ 
+   const slot = slotForManifest(manifest);
+@@ -319,7 +320,7 @@ export async function loadCustomPolicy(ref, { ort, onProgress = () => {} } = {})
+   // HUD plate text: the Academy prompt when there is one, else the name
+   // (descriptions are paragraphs, too long for the chip).
+   const title = academy?.prompt || name;
+-  const base = { kind, slot, name, title, author, academy, ref: String(ref), actionScale };
++  const base = { kind, slot, name, title, author, academy, ref: local ? name : String(ref), actionScale };
+ 
+   if (slot === "script") {
+     if (!resolved.scriptUrl) throw new Error("script moves need a manifest with a sibling move_script.json");
+@@ -336,8 +337,7 @@ export async function loadCustomPolicy(ref, { ort, onProgress = () => {} } = {})
+   }
+ 
+   onProgress("download");
+-  const res = await fetchOrThrow(resolved.onnxUrl, "policy.onnx");
+-  const bytes = new Uint8Array(await res.arrayBuffer());
++  const bytes = local ? ref.bytes : new Uint8Array(await (await fetchOrThrow(resolved.onnxUrl, "policy.onnx")).arrayBuffer());
+ 
+   onProgress("session");
+   let session;
+diff --git a/app/src/ui/Hud.jsx b/app/src/ui/Hud.jsx
+index 9b8089c..6f730df 100644
+--- a/app/src/ui/Hud.jsx
++++ b/app/src/ui/Hud.jsx
+@@ -1,3 +1,4 @@
++import StudioMoves from "./StudioMoves.jsx";
+ // In-game HUD: Back (top-left), pre-order button (top-right, label flips
+ // to "Pre-order pack" while rollers are selected - the rollers ship in the
+ // accessory pack), quickbar (bottom-left: colour palette + loco switch),
+@@ -621,7 +622,7 @@ export default function Hud() {
+   return (
+     <>
+       <BackButton />
+-      <PreorderButton />
++      <StudioMoves />
+       {!touchMode && (
+         <>
+           <Quickbar />
+diff --git a/app/src/ui/TitleMenu.jsx b/app/src/ui/TitleMenu.jsx
+index c579860..53f6cb2 100644
+--- a/app/src/ui/TitleMenu.jsx
++++ b/app/src/ui/TitleMenu.jsx
+@@ -17,7 +17,6 @@ import { playConfirmBloop } from "../game/audio.js";
+ import { INK, ORANGE, MONO } from "../theme.js";
+ import { ComicButton, ComicTitle, HalftoneRamp, ANTON, CREAM } from "./comic.jsx";
+ import MenuDuck, { preloadMenuDuck, isMenuDuckReady } from "./MenuDuck.jsx";
+-import { PreorderButton } from "./Hud.jsx";
+ import { readLayoutMap, resolveKeycaps } from "./keyboard-layout.js";
+ 
+ const rowIn = keyframes`
+@@ -456,7 +455,6 @@ export default function TitleMenu() {
+ 
+       {/* The in-game HUD's shop plate, verbatim: same component, same
+           fixed spot, so pausing never swaps it for a lookalike. */}
+-      {ready && <PreorderButton sx={{ ...row(0.1) }} />}
+ 
+       {/* Loading gate: one centered spinner on bare ink until logo,
+           fonts, the duck stage's assets and the game boot are all in -
+diff --git a/app/src/ui/StudioMoves.jsx b/app/src/ui/StudioMoves.jsx
+new file mode 100644
+index 0000000..c249bb3
+--- /dev/null
++++ b/app/src/ui/StudioMoves.jsx
+@@ -0,0 +1,49 @@
++import React, { useEffect, useState } from "react";
++import { gameApi, useGame } from "../store.js";
++
++export default function StudioMoves() {
++  const [models, setModels] = useState([]);
++  const [id, select] = useState(new URLSearchParams(location.search).get("model") || "");
++  const [slot, setSlot] = useState("trick");
++  const [seconds, setSeconds] = useState(5);
++  const [file, setFile] = useState(null);
++  const [busy, setBusy] = useState(false);
++  const [error, setError] = useState("");
++  const policy = useGame(s => s.customPolicy);
++  const invoke = window.parent.__TAURI__?.core.invoke;
++  useEffect(() => {
++    if (invoke) invoke("models_list", {query:null}).then(rows => {
++      setModels(rows.filter(row => row.kind === "onnx"));
++    }).catch(e => setError(String(e.message || e)));
++  }, [invoke]);
++  async function load() {
++    setBusy(true);
++    setError("");
++    try {
++      const model = models.find(row => row.id === id);
++      const data = file ? await file.arrayBuffer() : await invoke("simulation_model_bytes", {id});
++      await gameApi.loadCustomPolicy({bytes:new Uint8Array(data), manifest:{
++        name:file?.name || model.name, kind:slot === "trick" ? "episodic" : "perpetual",
++        slot, duration_s:Number(seconds)
++      }});
++    } catch(e) { setError(String(e.message || e)); }
++    finally { setBusy(false); }
++  }
++  return <details open={Boolean(new URLSearchParams(location.search).get("model"))}
++    style={{position:"absolute",right:16,top:16,zIndex:20,pointerEvents:"auto",background:"#191b20",color:"white",padding:10,borderRadius:8}}>
++    <summary>本地动作 / Local moves</summary>
++    <fieldset disabled={busy} style={{display:"grid",gap:8}}>
++      <label>模型库 <select value={id} onChange={e => {select(e.target.value); setFile(null);}}>
++        <option value="">选择模型</option>{models.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
++      </select></label>
++      <label>本地 ONNX <input type="file" accept=".onnx" onChange={e => setFile(e.target.files[0])}/></label>
++      <select aria-label="动作类型" value={slot} onChange={e => setSlot(e.target.value)}>
++        <option value="trick">限时动作（R 执行）</option><option value="walk">步态</option><option value="sitstand">坐站</option>
++      </select>
++      {slot === "trick" && <label>时长（秒） <input type="number" min="0.2" max="30" step="0.1" value={seconds} onChange={e => setSeconds(e.target.value)}/></label>}
++      <button disabled={(!file && !id) || (slot === "trick" && !(seconds >= .2 && seconds <= 30))} onClick={load}>加载动作</button>
++      {policy?.status === "active" && <button onClick={() => gameApi.clearCustomPolicy()}>恢复官方动作</button>}
++      <output>{error || policy?.error || (busy ? "加载中…" : policy?.status === "active" ? policy.name : "")}</output>
++    </fieldset>
++  </details>;
++}
+diff --git a/app/test/studio-policy.test.js b/app/test/studio-policy.test.js
+new file mode 100644
+index 0000000..acd7f4e
+--- /dev/null
++++ b/app/test/studio-policy.test.js
+@@ -0,0 +1,14 @@
++import test from "node:test";
++import assert from "node:assert/strict";
++import { loadCustomPolicy } from "../src/game/custom-policy.js";
++
++test("local trick bytes reach the same ONNX validation as a community policy", async () => {
++  const bytes = Uint8Array.of(1, 2, 3);
++  let received;
++  const ort = { InferenceSession: { create(input) {
++    received = input;
++    throw new Error("invalid model");
++  } } };
++  await assert.rejects(loadCustomPolicy({bytes, manifest:{name:"roll", kind:"episodic"}}, {ort}), /not a loadable ONNX model/);
++  assert.equal(received, bytes);
++});

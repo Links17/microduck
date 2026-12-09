@@ -6,3 +6,8 @@ dist = "ui/dist"
 addresses = ["127.0.0.1"]
 port = 1420
 open = false
+
+[[hooks]]
+stage = "post_build"
+command = "sh"
+command_arguments = ["official-simulator/build.sh"]

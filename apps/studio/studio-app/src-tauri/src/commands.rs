@@ -382,6 +382,19 @@ pub async fn model_choose_file(kind: studio_core::domain::ModelFileChoice) -> Op
 }
 
 #[tauri::command]
+pub async fn simulation_model_bytes(
+    state: State<'_, ModelState>,
+    id: String,
+) -> Result<tauri::ipc::Response, CommandError> {
+    let state = state.inner().clone();
+    blocking(move || {
+        let model = state.resolve(&id)?;
+        Ok(tauri::ipc::Response::new(std::fs::read(model.path)?))
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn models_list(
     state: State<'_, ModelState>,
     query: Option<String>,

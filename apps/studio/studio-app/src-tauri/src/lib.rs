@@ -81,6 +81,7 @@ pub fn run() {
             commands::training_history,
             commands::training_job,
             commands::models_list,
+            commands::simulation_model_bytes,
             commands::model_choose_file,
             commands::model_checkpoint_candidates,
             commands::export_runtime_folder,

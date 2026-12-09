@@ -1,0 +1,25 @@
+#!/bin/sh
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+revision=a0d6bdcb515a73dbcae72ef6b5d281f18cf5da7d
+key=$(shasum -a 256 "$here/studio.patch" | cut -d' ' -f1)
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/microduck-studio/simulator"
+bundle="$cache/$revision-$key"
+mkdir -p "$cache"
+if [ ! -d "$bundle" ]; then
+    scratch=$(mktemp -d "$cache/build.XXXXXX")
+    trap 'rm -rf "$scratch"' EXIT
+    GIT_LFS_SKIP_SMUDGE=1 git clone --no-checkout https://huggingface.co/spaces/pollen-robotics/microduck-simulator "$scratch/source"
+    cd "$scratch/source"
+    GIT_LFS_SKIP_SMUDGE=1 git checkout --detach "$revision"
+    git lfs pull
+    git apply "$here/studio.patch"
+    cd app
+    npm ci
+    node --test test/studio-policy.test.js
+    VITE_BASE=./ npm run build
+    cp ../LICENSE dist/LICENSE
+    python3 -c 'import os,sys; src,dst=sys.argv[1:]; os.rename(src,dst) if not os.path.isdir(dst) else None' dist "$bundle"
+fi
+mkdir -p "$TRUNK_STAGING_DIR/official-simulator"
+cp -R "$bundle/." "$TRUNK_STAGING_DIR/official-simulator/"
