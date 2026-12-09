@@ -42,7 +42,8 @@ Open Training → New training → SenseCraft GPU and explicitly select a behavi
 - The worker processes one allocation at a time. `MAX_JOB_SECONDS` is a wall-clock cap, not a monetary limit. The worker powers off instances after terminal jobs. A confirmed stopped instance retains its system disk and is reused only by the same owner, GPU spec and image UUID. On a matching submission the worker starts that instance by its UUID. An expired or manually released instance is recreated after checking provider inventory. Retained disks incur AutoDL storage fees. Operators can release idle instances in the provider console. Monitor any terminal job whose resource is still allocated/stopping and any long-lived confirming allocation. Provider-side spend alerts remain necessary if the entire control server goes offline.
 - A failed ONNX export leaves its checkpoint downloadable. The service stores the latest uploaded intermediate and final checkpoint by name and serves immutable bytes by digest. No physical deployment runs.
 - API routes: GET /v1/catalog, POST and GET /v1/jobs, GET /v1/jobs/{id}, POST /v1/jobs/{id}/cancel, GET /v1/jobs/{id}/{checkpoint.pt|policy.onnx}. All require a user Bearer token.
-- Run `python -m unittest test_service test_worker` in an environment with requirements.txt installed.
+- GET /v1/plans lists the authenticated owner’s saved versions. POST /v1/plans/resolve interprets a goal and POST /v1/plans saves it. An optional plan_id on job submission must match the owner, task and bundle. See the [teaching design](../../docs/design/studio-teach-a-behavior.md).
+- Run `python -m unittest discover` in an environment with requirements.txt installed.
 
 ## Reuse the validated GPU image
 
