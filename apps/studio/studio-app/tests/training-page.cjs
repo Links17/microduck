@@ -36,7 +36,7 @@ async function run() {
             return "ssh://tester@localhost:2222";
           case "training_tasks": return ["Mjlab-Walk-Test"];
           case "gpu_jobs": return managed ? [managed] : [];
-          case "gpu_catalog": return {tasks:["Mjlab-Velocity-Flat-MicroDuck"],gpus:["v-32g-p"]};
+          case "gpu_catalog": return {tasks:["Mjlab-Velocity-Flat-MicroDuck","Mjlab-Roulade-Flat-MicroDuck"],gpus:["v-32g-p"]};
           case "gpu_submit":
             managed={...args.spec,id:"1234567890abcdef1234567890abcdef",phase:"training",resource:"allocated",created_ms:2,
               iteration:2,message:"Learning iteration 2",artifacts:[],samples:[{iteration:1,reward:-0.8,episode_length:23,eta:"00:00:01"},{iteration:2,reward:0.1,episode_length:36,eta:"00:00:00"}]};
@@ -88,7 +88,11 @@ async function run() {
     await panel.locator(".model-search input").fill("");
     await newTask.click();
     await page.getByRole("button",{name:/SenseCraft GPU/}).click();
-    await page.getByRole("button",{name:"提交云训练"}).click();
+    const submitCloud=page.getByRole("button",{name:"提交云训练"});
+    await page.getByRole("option",{name:/翻滚/}).waitFor({state:"attached"});
+    assert.equal(await submitCloud.isDisabled(),true);
+    await page.getByLabel("训练目标").selectOption("Mjlab-Roulade-Flat-MicroDuck");
+    await submitCloud.click();
     const detail=panel.locator(".managed-detail");
     await detail.getByRole("progressbar").waitFor();
     assert.equal(await list.count(),2);

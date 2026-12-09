@@ -35,10 +35,48 @@ fn gpu_label(spec: &str) -> &str {
     }
 }
 
+fn task_label(locale: Locale, id: &str) -> String {
+    let mut parts = id.split('-');
+    if parts.next() != Some("Mjlab") {
+        return id.to_owned();
+    }
+    let action = match parts.next() {
+        Some("Velocity") => locale.pick("速度跟踪行走", "Velocity tracking"),
+        Some("VelStand") => locale.pick("行走与起身", "Walking and standing up"),
+        Some("StandUp") => locale.pick("起身", "Stand up"),
+        Some("SitStand") => locale.pick("坐下与站起", "Sit and stand"),
+        Some("GroundPick") => locale.pick("从地面拾取", "Ground pickup"),
+        Some("BallKick") => locale.pick("踢球", "Kick a ball"),
+        Some("Roulade") => locale.pick("翻滚", "Roulade"),
+        Some("Spin") => locale.pick("转身", "Spin"),
+        Some("RollerCrouch") => locale.pick("轮足蹲伏", "Roller crouch"),
+        Some("RollerSlope") => locale.pick("轮足坡道", "Roller slope"),
+        Some("RollerStandUp") => locale.pick("轮足起身", "Roller stand up"),
+        _ => return id.to_owned(),
+    };
+    let mut label = action.to_owned();
+    for qualifier in parts {
+        let name = match qualifier {
+            "Flat" => locale.pick("平地", "Flat terrain"),
+            "Rough" => locale.pick("崎岖地形", "Rough terrain"),
+            "Swizzle" => locale.pick("轮足蛇形滑行", "Roller swizzle"),
+            "Backlash" => locale.pick("齿隙模型", "Joint backlash"),
+            "Rollers" => locale.pick("轮足", "Rollers"),
+            "MicroDuck" => continue,
+            _ => return id.to_owned(),
+        };
+        label.push_str(" · ");
+        label.push_str(name);
+    }
+    label
+}
+
 pub fn phase_label(locale: Locale, phase: &str) -> &str {
     match phase {
         "queued" => locale.pick("排队中", "Queued"),
         "provisioning" => locale.pick("正在申请 GPU", "Provisioning"),
+        "resuming" | "booting" => locale.pick("正在唤醒已有实例", "Starting saved instance"),
+        "parked" => locale.pick("实例已关机，可复用", "Instance stopped and reusable"),
         "starting" => locale.pick("正在启动实例", "Starting instance"),
         "loading_image" => locale.pick("正在加载镜像", "Loading image"),
         "preparing" => locale.pick("准备训练环境", "Preparing environment"),
@@ -49,7 +87,8 @@ pub fn phase_label(locale: Locale, phase: &str) -> &str {
         "cancelled" => locale.pick("已取消", "Cancelled"),
         "released" => locale.pick("GPU 已释放", "GPU released"),
         "allocated" => locale.pick("GPU 已分配", "GPU allocated"),
-        "stopping" | "releasing" => locale.pick("正在释放 GPU", "Releasing GPU"),
+        "stopping" => locale.pick("实例正在关机", "Stopping instance"),
+        "releasing" => locale.pick("正在释放 GPU", "Releasing GPU"),
         "confirming" => locale.pick("核对实例", "Reconciling allocation"),
         _ => phase,
     }
@@ -75,7 +114,6 @@ pub fn GpuConfigure(
     spawn_local(async move {
         match tauri::invoke_no_args::<Catalog>("gpu_catalog").await {
             Ok(c) => {
-                task.set(c.tasks.first().cloned().unwrap_or_default());
                 gpu.set(c.gpus.first().cloned().unwrap_or_default());
                 catalog.set(c);
             }
@@ -125,8 +163,8 @@ pub fn GpuConfigure(
         <section role="dialog" aria-modal="true" aria-labelledby="gpu-title" class="modal-panel train-config train-managed-dialog">
         <header class="card-head"><h2 id="gpu-title">"SenseCraft GPU"</h2><button type="button" class="train-close" aria-label=move||locale.get().pick("关闭","Close") disabled=move||busy.get() on:click=move |_|close.run(())>"×"</button></header>
         <div class="train-managed-fields">
-        <label class="field"> {move||locale.get().pick("训练任务","Training task")}
-        <select on:change=move|e|task.set(event_target_value(&e))>{move||catalog.get().tasks.into_iter().map(|v|view!{<option>{v}</option>}).collect_view()}</select></label>
+        <label class="field"> {move||locale.get().pick("训练目标","Training objective")}
+        <select on:change=move|e|task.set(event_target_value(&e))><option value="" disabled selected>{move||locale.get().pick("选择要训练的动作","Choose a behavior")}</option>{move||catalog.get().tasks.into_iter().map(|v|{let label=task_label(locale.get(), &v);view!{<option value=v>{label}</option>}}).collect_view()}</select></label>
         <label class="field">"GPU × 1"<select on:change=move|e|gpu.set(event_target_value(&e))>{move||catalog.get().gpus.into_iter().map(|v|{let label=gpu_label(&v).to_owned();view!{<option value=v>{label}</option>}}).collect_view()}</select></label>
         <label class="field">{move||locale.get().pick("迭代次数","Iterations")}<input type="number" min="1" prop:value=move||iterations.get() on:input=move|e|iterations.set(event_target_value(&e)) /></label>
         <label class="field">{move||locale.get().pick("并行环境","Environments")}<input type="number" min="1" prop:value=move||envs.get() on:input=move|e|envs.set(event_target_value(&e)) /></label>
@@ -159,7 +197,9 @@ fn update_message(locale: Locale, message: &str) -> &str {
 
 pub fn status_group(phase: &str) -> &str {
     match phase {
-        "queued" | "provisioning" | "loading_image" | "preparing" => "starting",
+        "queued" | "resuming" | "starting" | "provisioning" | "loading_image" | "preparing" => {
+            "starting"
+        }
         "training" | "saving" => "running",
         "cancelled" => "stopped",
         other => other,
