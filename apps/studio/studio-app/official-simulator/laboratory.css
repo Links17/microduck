@@ -62,8 +62,9 @@ footer {
   display: flex; align-items: center; gap: 10px; justify-content: space-between;
   padding: 8px 16px; border-top: 1px solid var(--border); background: var(--surface-2);
 }
-footer:has(output:empty):has(button[hidden]) { display: none; }
+footer:has(output:empty):not(:has(button:not([hidden]))) { display: none; }
 output { min-width: 0; max-height: 5.5em; overflow: auto; overflow-wrap: anywhere; }
+#retry { flex: none; border-color: var(--accent-strong); }
 #stop { flex: none; border-color: var(--danger); }
 @media (max-width: 680px) {
   :host { border-inline-start: 0; border-top: 1px solid var(--border-strong); }

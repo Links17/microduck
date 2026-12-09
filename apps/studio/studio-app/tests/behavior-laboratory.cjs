@@ -58,7 +58,30 @@ async function run() {
       server.address().port +
       "/index.html?boot=1&lang=en&lab=" +
       task;
+    // A failed bundled policy should report the engine error without waiting for a timeout.
+    const policyRoute = "**/policies/BEST_alpha_walking.onnx*";
+    await page.route(policyRoute, route => route.fulfill({status:503, body:"fixture failure"}));
     await page.goto(url);
+    const retry = page.getByRole("button", { name: "Retry simulator" });
+    await retry.waitFor({timeout:15000});
+    assert.match(await page.locator("#status").innerText(), /503|BEST_alpha_walking/i);
+    await page.unroute(policyRoute);
+    let releasePolicy, observeRequest;
+    const hold = new Promise(resolve => { releasePolicy = resolve; });
+    const requested = new Promise(resolve => { observeRequest = resolve; });
+    await page.route(policyRoute, async route => {
+      observeRequest();
+      await hold;
+      await route.continue();
+    });
+    await page.clock.install();
+    await retry.click();
+    await requested;
+    await page.locator("#status").filter({hasText:"Loading the official simulator"}).waitFor();
+    await page.clock.fastForward(91000);
+    await page.locator("#status").filter({hasText:"Wait or retry"}).waitFor();
+    assert.ok(await retry.isVisible());
+    releasePolicy();
     const start = page.getByRole("button", { name: "Run paired tests" });
     await page.waitForFunction(
       () =>

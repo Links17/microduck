@@ -4,10 +4,17 @@ import { version } from "./behavior.mjs";
 const params = new URLSearchParams(location.search);
 if (params.has("lab"))
   mount().catch((error) => {
-    const p = document.createElement("p");
-    p.textContent = error.message;
-    p.setAttribute("role", "alert");
-    document.body.append(p);
+    const panel = document.querySelector(".laboratory-tools")?.shadowRoot;
+    if (panel?.getElementById("retry")) {
+      panel.getElementById("fields").disabled = true;
+      panel.getElementById("status").textContent = error.message ?? String(error);
+      panel.getElementById("retry").hidden = false;
+      return;
+    }
+    const alert = document.createElement("p");
+    alert.setAttribute("role", "alert");
+    alert.textContent = error.message ?? String(error);
+    document.body.append(alert);
   });
 
 async function storage() {
@@ -81,8 +88,10 @@ async function mount() {
         </section>
       </div>
     </fieldset>
-    <footer><output role="status" id="status"></output><button id="stop" hidden>${lang("停止", "Stop")}</button></footer></div>`;
+    <footer><output role="status" id="status"></output><button id="retry" hidden>${lang("重新启动仿真", "Retry simulator")}</button><button id="stop" hidden>${lang("停止", "Stop")}</button></footer></div>`;
   const el = (id) => panel.getElementById(id);
+  el("retry").onclick = () => location.reload();
+  el("fields").disabled = true;
   for (const [key, label] of Object.entries(labels))
     el("task").add(new Option(label, key));
   el("task").value = Object.hasOwn(tasks, params.get("lab"))
@@ -280,14 +289,24 @@ async function mount() {
     }
   }
   el("stop").onclick = () => active?.abort();
-  el("fields").disabled = true;
-  state(lang("正在加载官方仿真…", "Loading the official simulator…"));
-  const deadline = performance.now() + 90000;
+  const started = performance.now();
   while (!window.rl?.lab) {
-    if (performance.now() > deadline)
-      throw new Error(lang("仿真启动超时", "Simulator startup timed out"));
-    await new Promise((r) => setTimeout(r, 100));
+    const boot = window.__store?.getState();
+    if (boot?.bootFailed) {
+      throw new Error(lang("仿真启动失败", "Simulator startup failed") + " · " + boot.bootError);
+    }
+    const slow = performance.now() - started >= 90000;
+    const stage = window.__gameApi?.bootStage?.();
+    const message = slow
+      ? lang("仿真尚未就绪，可以继续等待或重新启动。", "The simulator is taking longer to start. Wait or retry.")
+      : lang("正在加载官方仿真…", "Loading the official simulator…");
+    const text = stage ? message + " · " + stage : message;
+    if (el("status").textContent !== text) state(text);
+    el("retry").hidden = !slow;
+    await new Promise((r) => setTimeout(r, 200));
   }
+  el("retry").hidden = true;
+  state(lang("正在读取评测配置…", "Loading test settings…"));
   const sim = window.rl;
   async function model(bytes, name) {
     const data = new Uint8Array(bytes),
