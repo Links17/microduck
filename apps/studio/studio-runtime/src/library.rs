@@ -176,13 +176,8 @@ impl Library {
         let sha256 = sha256_file(path)?;
         let id = sha256[..16].to_owned();
         let _lock = self.write_lock()?;
-        if let Ok(mut existing) = self.get(&id) {
-            if existing.kind == ModelKind::Checkpoint && existing.task.is_none() && task.is_some() {
-                existing.task = task;
-                existing.source = existing.source.or(source);
-                self.persist(&existing)?;
-            }
-            return Ok(existing);
+        if let Ok(existing) = self.get(&id) {
+            return self.attach_training_task(existing, source, task);
         }
         std::fs::create_dir_all(&self.root).map_err(|error| {
             state_error(format!(
@@ -222,6 +217,23 @@ impl Library {
         Ok(record)
     }
 
+    fn attach_training_task(
+        &self,
+        mut record: ModelRecord,
+        source: Option<String>,
+        task: Option<String>,
+    ) -> Result<ModelRecord> {
+        let managed = studio_core::cloud::origin_job(source.as_deref()).is_some();
+        if (record.kind == ModelKind::Checkpoint || managed)
+            && record.task.is_none()
+            && task.is_some()
+        {
+            record.task = task;
+            record.source = record.source.or(source);
+            self.persist(&record)?;
+        }
+        Ok(record)
+    }
     pub fn get(&self, id: &str) -> Result<ModelRecord> {
         valid_id(id)?;
         read_record(&self.record_path(id))
@@ -936,6 +948,28 @@ mod tests {
         assert_eq!(first.id, again.id);
         assert_eq!(again.origin, ModelOrigin::Imported);
         assert_eq!(library.list().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn cloud_delivery_enriches_a_previously_imported_policy() {
+        let (_directory, library) = library();
+        let file = fixture("feedforward.onnx");
+        let previous = library.import(&file).unwrap();
+        let job = "SenseCraft GPU 0123456789abcdef0123456789abcdef";
+        let fetched = library
+            .import_as(
+                &file,
+                ModelOrigin::Fetched,
+                Some(job.into()),
+                Some("Studio-RollStandWalk-Alpha-v1".into()),
+            )
+            .unwrap();
+        assert_eq!(fetched.id, previous.id);
+        assert_eq!(
+            fetched.task.as_deref(),
+            Some("Studio-RollStandWalk-Alpha-v1")
+        );
+        assert_eq!(fetched.source.as_deref(), Some(job));
     }
 
     #[test]

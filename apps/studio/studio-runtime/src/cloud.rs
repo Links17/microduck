@@ -51,6 +51,22 @@ impl Client {
         serde_json::from_reader(reply.into_reader()).map_err(|e| error(e.to_string()))
     }
 
+    pub fn save_demonstration(
+        &self,
+        recording: &studio_core::cloud::Demonstration,
+    ) -> Result<studio_core::cloud::DemonstrationId> {
+        self.post("demonstrations", recording)
+    }
+
+    fn post<T: DeserializeOwned>(&self, path: &str, payload: &impl serde::Serialize) -> Result<T> {
+        let body = serde_json::to_string(payload).map_err(|e| error(e.to_string()))?;
+        Self::decode(
+            self.request("POST", path)
+                .set("Content-Type", "application/json")
+                .send_string(&body),
+        )
+    }
+
     pub fn plans(&self) -> Result<Vec<TeachingPlan>> {
         Self::decode(self.request("GET", "plans").call())
     }
@@ -61,12 +77,7 @@ impl Client {
         self.plan_request("plans", goal)
     }
     fn plan_request(&self, endpoint: &str, goal: &str) -> Result<TeachingPlan> {
-        let body = serde_json::json!({"goal":goal}).to_string();
-        Self::decode(
-            self.request("POST", endpoint)
-                .set("Content-Type", "application/json")
-                .send_string(&body),
-        )
+        self.post(endpoint, &serde_json::json!({"goal":goal}))
     }
 
     pub fn catalog(&self) -> Result<Catalog> {
@@ -76,24 +87,19 @@ impl Client {
         Self::decode(self.request("GET", "jobs").call())
     }
     pub fn submit(&self, spec: &Submission) -> Result<Job> {
-        let body = serde_json::to_string(spec).map_err(|e| error(e.to_string()))?;
-        Self::decode(
-            self.request("POST", "jobs")
-                .set("Content-Type", "application/json")
-                .send_string(&body),
-        )
+        self.post("jobs", spec)
     }
     pub fn job(&self, id: &str) -> Result<Job> {
-        if !valid_job_id(id) {
-            return Err(error("Invalid training job"));
-        }
-        Self::decode(self.request("GET", &format!("jobs/{id}")).call())
+        self.job_action("GET", id, "")
     }
     pub fn cancel(&self, id: &str) -> Result<Job> {
+        self.job_action("POST", id, "/cancel")
+    }
+    fn job_action(&self, method: &str, id: &str, suffix: &str) -> Result<Job> {
         if !valid_job_id(id) {
             return Err(error("Invalid training job"));
         }
-        Self::decode(self.request("POST", &format!("jobs/{id}/cancel")).call())
+        Self::decode(self.request(method, &format!("jobs/{id}{suffix}")).call())
     }
     pub fn import(&self, id: &str, name: &str, library: &Library) -> Result<ModelRecord> {
         if !valid_job_id(id) || !matches!(name, "policy.onnx" | "checkpoint.pt") {
@@ -112,7 +118,10 @@ impl Client {
         library.import_as(
             &path,
             ModelOrigin::Fetched,
-            Some(format!("SenseCraft GPU {id}")),
+            Some(match job.parent_job {
+                Some(parent) => format!("SenseCraft GPU {id} · parent {parent}"),
+                None => format!("SenseCraft GPU {id}"),
+            }),
             Some(job.task),
         )
     }

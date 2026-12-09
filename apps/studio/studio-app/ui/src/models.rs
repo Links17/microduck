@@ -651,14 +651,18 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) ->
                             Some(record) => {
                                 let text = copy.get();
                                 let is_checkpoint=record.kind==ModelKind::Checkpoint;
+                                let managed_job=studio_core::cloud::origin_job(record.source.as_deref()).map(str::to_owned);
                                 let mut simulation=record.clone();
                                 if is_checkpoint && simulation.task.is_none() {simulation.task=blank(task.get());}let deployment=record.clone();let training=record.clone();
                                 let file=filename(&record).to_owned();
-                                let info=vec![
+                                let mut info=vec![
                                     (locale.get().pick("格式","Format"), format_label(record.kind).to_owned()),
                                     (text.origin,origin_label(record.origin,&text).to_owned()),
                                     (locale.get().pick("文件","File"),file),
                                 ];
+                                if let Some(source)=record.source.as_ref().filter(|source|source.starts_with("SenseCraft GPU ")){
+                                    info.push((locale.get().pick("训练来源","Training lineage"),source.clone()));
+                                }
                                 let id=record.id.clone();
                                 view! {
                                     <h2>{record.name.clone()}</h2>{facts(info)}
@@ -699,7 +703,13 @@ pub fn ModelsPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) ->
                                         <button type="button" class="secondary" on:click=move |_| {
                                             if is_checkpoint {open(ModelDialog::Export);set_deploy_export.set(true);} else {navigate(deployment.clone(),Panel::Deploy);}
                                         }>{crate::app::panel_icon(Panel::Deploy)}{move || if is_checkpoint {locale.get().pick("导出后部署","Export and deploy")} else {locale.get().pick("部署到机器人","Deploy to robot")}}</button>
-                                        <button type="button" class="primary" on:click=move |_| navigate(simulation.clone(),Panel::Simulate)>{crate::app::panel_icon(Panel::Simulate)}{move || if is_checkpoint {locale.get().pick("Checkpoint 仿真","Checkpoint simulation")}else{locale.get().pick("启动仿真","Start simulation")}}</button>
+                                        <button type="button" class="primary" on:click=move |_| {
+                                            if is_checkpoint && let Some(id)=managed_job.clone(){spawn_local(async move{
+                                                match crate::gpu::companion_policy(id).await{
+                                                    Ok(policy)=>navigate(policy,Panel::Simulate),Err(e)=>set_error.set(Some(e.coded()))
+                                                }
+                                            });}else{navigate(simulation.clone(),Panel::Simulate);}
+                                        }>{crate::app::panel_icon(Panel::Simulate)}{move || if is_checkpoint {locale.get().pick("Checkpoint 仿真","Checkpoint simulation")}else{locale.get().pick("启动仿真","Start simulation")}}</button>
                                     </div>
                                 }.into_any()
                             }

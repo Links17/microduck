@@ -89,6 +89,7 @@ pub fn run() {
             commands::gpu_job,
             commands::gpu_cancel,
             commands::gpu_submit,
+            commands::gpu_save_demonstration,
             commands::gpu_import,
             commands::simulation_model_bytes,
             commands::model_choose_file,

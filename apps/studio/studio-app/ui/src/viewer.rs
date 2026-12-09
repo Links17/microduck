@@ -242,6 +242,13 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
     );
     let official_src = StoredValue::new(
         match initial.as_ref().filter(|m| m.kind == ModelKind::Onnx) {
+            Some(model) if model.task.as_deref() == Some("Studio-RollStandWalk-Alpha-v1") => {
+                format!(
+                    "official-simulator/index.html?boot=1&lab=sequence&library={}&lang={}",
+                    model.id,
+                    locale.get_untracked().pick("zh", "en")
+                )
+            }
             Some(model) => format!("official-simulator/index.html?boot=1&model={}", model.id),
             None => "official-simulator/index.html?boot=1".to_owned(),
         },

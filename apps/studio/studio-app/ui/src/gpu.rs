@@ -22,6 +22,20 @@ struct Download {
     name: String,
 }
 
+pub(crate) async fn get_job(id: String) -> Result<Job, tauri::UiError> {
+    tauri::invoke("gpu_job", Cancel { id }).await
+}
+pub(crate) async fn companion_policy(id: String) -> Result<ModelRecord, tauri::UiError> {
+    tauri::invoke(
+        "gpu_import",
+        Download {
+            id,
+            name: "policy.onnx".to_owned(),
+        },
+    )
+    .await
+}
+
 fn gpu_label(spec: &str) -> &str {
     match spec {
         "v-32g-p" => "RTX 4080 SUPER · 32 GB",
@@ -36,6 +50,19 @@ fn gpu_label(spec: &str) -> &str {
 }
 
 pub(crate) fn task_label(locale: Locale, id: &str) -> String {
+    match id {
+        "Studio-ImitateWalk-Alpha-v1" => {
+            return locale
+                .pick("示范学习 · 平地行走", "Imitation · walking")
+                .to_owned();
+        }
+        "Studio-RollStandWalk-Alpha-v1" => {
+            return locale
+                .pick("翻滚、起身、走一米", "Roll, stand and walk one metre")
+                .to_owned();
+        }
+        _ => (),
+    }
     let mut parts = id.split('-');
     if parts.next() != Some("Mjlab") {
         return id.to_owned();
@@ -96,6 +123,7 @@ pub fn phase_label(locale: Locale, phase: &str) -> &str {
 
 #[component]
 pub fn GpuConfigure(
+    parent: Option<Job>,
     plan: Option<studio_core::cloud::TeachingPlan>,
     locale: ReadSignal<Locale>,
     close: Callback<()>,
@@ -105,19 +133,30 @@ pub fn GpuConfigure(
         tasks: vec![],
         gpus: vec![],
     });
-    let planned_task = plan.as_ref().and_then(|p| p.task.clone());
-    let from_plan = plan.is_some();
+    let planned_task = parent
+        .as_ref()
+        .map(|j| j.task.clone())
+        .or_else(|| plan.as_ref().and_then(|p| p.task.clone()));
+    let parent_id = StoredValue::new(parent.as_ref().map(|j| j.id.clone()));
+    let demonstration = StoredValue::new(parent.as_ref().and_then(|j| j.demonstration.clone()));
+    let env_count = parent.as_ref().map_or(64, |j| j.environments);
+    let imitation = demonstration.get_value().is_some();
+    let previous_gpu = parent.as_ref().map(|j| j.gpu.clone());
+    let from_plan = planned_task.is_some();
     let plan_id = StoredValue::new(plan.as_ref().map(|p| p.id.clone()));
     let task = RwSignal::new(String::new());
     let gpu = RwSignal::new(String::new());
     let iterations = RwSignal::new("100".to_string());
-    let envs = RwSignal::new("64".to_string());
+    let envs = RwSignal::new(env_count.to_string());
     let notice = RwSignal::new(String::new());
     let busy = RwSignal::new(false);
     let key = RwSignal::new(None::<(String, String)>);
     spawn_local(async move {
         match tauri::invoke_no_args::<Catalog>("gpu_catalog").await {
-            Ok(c) => {
+            Ok(mut c) => {
+                c.tasks.retain(|task| {
+                    !task.starts_with("Studio-") || planned_task.as_ref() == Some(task)
+                });
                 if let Some(id) = planned_task {
                     if c.tasks.contains(&id) {
                         task.set(id);
@@ -133,7 +172,12 @@ pub fn GpuConfigure(
                         );
                     }
                 }
-                gpu.set(c.gpus.first().cloned().unwrap_or_default());
+                gpu.set(
+                    previous_gpu
+                        .filter(|g| c.gpus.contains(g))
+                        .or_else(|| c.gpus.first().cloned())
+                        .unwrap_or_default(),
+                );
                 catalog.set(c);
             }
             Err(e) => notice.set(e.coded()),
@@ -162,6 +206,8 @@ pub fn GpuConfigure(
         key.set(Some((signature, id.clone())));
         busy.set(true);
         let spec = Submission {
+            parent_job: parent_id.get_value(),
+            demonstration: demonstration.get_value(),
             plan_id: plan_id.get_value(),
             key: id,
             task: task.get(),
@@ -185,9 +231,9 @@ pub fn GpuConfigure(
         <div class="train-managed-fields">
         <label class="field"> {move||locale.get().pick("训练目标","Training objective")}
         <select disabled=from_plan on:change=move|e|task.set(event_target_value(&e))><option value="" disabled selected=move||task.get().is_empty()>{move||locale.get().pick("选择要训练的动作","Choose a behavior")}</option>{move||catalog.get().tasks.into_iter().map(|v|{let label=task_label(locale.get(), &v);let id=v.clone();view!{<option value=v selected=move||task.get()==id>{label}</option>}}).collect_view()}</select></label>
-        <label class="field">"GPU × 1"<select on:change=move|e|gpu.set(event_target_value(&e))>{move||catalog.get().gpus.into_iter().map(|v|{let label=gpu_label(&v).to_owned();view!{<option value=v>{label}</option>}}).collect_view()}</select></label>
+        <label class="field">"GPU × 1"<select on:change=move|e|gpu.set(event_target_value(&e))>{move||catalog.get().gpus.into_iter().map(|v|{let label=gpu_label(&v).to_owned();let id=v.clone();view!{<option value=v selected=move||gpu.get()==id>{label}</option>}}).collect_view()}</select></label>
         <label class="field">{move||locale.get().pick("迭代次数","Iterations")}<input type="number" min="1" prop:value=move||iterations.get() on:input=move|e|iterations.set(event_target_value(&e)) /></label>
-        <label class="field">{move||locale.get().pick("并行环境","Environments")}<input type="number" min="1" prop:value=move||envs.get() on:input=move|e|envs.set(event_target_value(&e)) /></label>
+        <label class="field">{move||locale.get().pick("并行环境","Environments")}<input type="number" min="1" disabled=imitation prop:value=move||envs.get() on:input=move|e|envs.set(event_target_value(&e)) /></label>
         </div>
         {from_plan.then(||view!{<p class="note">{move||locale.get().pick("提交后会分配或唤醒付费 GPU。当前没有费用估算。","Submitting allocates or wakes a paid GPU. A cost estimate is currently unavailable.")}</p>})}
         <button class="primary" disabled=move||busy.get()||task.get().is_empty()||gpu.get().is_empty() on:click=submit>{move||locale.get().pick("提交云训练","Submit cloud training")}</button>
@@ -211,6 +257,10 @@ fn update_message(locale: Locale, message: &str) -> &str {
         "Checkpoint and ONNX verified" => {
             locale.pick("检查点和 ONNX 均已通过校验", "Checkpoint and ONNX verified")
         }
+        "Waiting for GPU capacity; retrying the saved instance" => locale.pick(
+            "正在等待 GPU 库存，30 秒后重试已有实例",
+            "Waiting for GPU capacity; retrying the saved instance",
+        ),
         "Saving checkpoint" => locale.pick("正在保存检查点", "Saving checkpoint"),
         _ => message,
     }
@@ -257,8 +307,10 @@ pub fn GpuDetail(
     locale: ReadSignal<Locale>,
     id: String,
     set_panel: WriteSignal<Panel>,
+    resume: Callback<Job>,
 ) -> impl IntoView {
     let id = StoredValue::new(id);
+    let laboratory = RwSignal::new(false);
     let detail = RwSignal::new(None::<Job>);
     let busy = RwSignal::new(false);
     let pending = RwSignal::new(false);
@@ -303,18 +355,27 @@ pub fn GpuDetail(
           eta:job.samples.last().and_then(|s|s.eta.clone())
         };
         let text=crate::copy::catalog(lang).train;
+        let imitation=job.demonstration.is_some();
+        let facts=if imitation{
+            vec![(lang.pick("学习轮数","Epochs"),format!("{} / {}",job.iteration,job.iterations))]
+        }else{crate::train::progress_facts(&progress,&text)};
         let curve=job.samples.iter().map(|s|crate::api::CurvePoint{iteration:s.iteration,reward:s.reward}).collect();
         let envs=job.environments;
         let resource=phase_label(lang,&job.resource).to_owned();
         let has_resource=job.resource!="none";
         let pct=100.*f64::from(job.iteration)/f64::from(job.iterations.max(1));
+        let eligible=!active && job.artifacts.iter().any(|a|a.name=="checkpoint.pt");
+        let lab_task=crate::teach::laboratory_task(&job.task);
+        let has_policy=job.artifacts.iter().any(|a|a.name=="policy.onnx");
+        let parent=job.parent_job.clone();
+        let source=job.clone();
         view!{
           <header class="run-heading"><div><span class="run-source">"SenseCraft GPU"</span>
              <h2>{job.task}</h2><small class="endpoint">{format!("{} · {}",gpu_label(&job.gpu),&job.id[..8])}</small></div>
              <span class="run-state" data-state=group>{phase}</span></header>
           <div class="progress" role="progressbar" aria-label=text.iteration aria-valuenow=job.iteration aria-valuemin="0" aria-valuemax=job.iterations><span style=format!("width:{pct}%")></span></div>
-          {crate::widgets::facts(crate::train::progress_facts(&progress,&text))}
-          <div class="run-section"><h3>{lang.pick("平均奖励","Mean reward")}</h3>{crate::train::curve_view(curve,text.curve_waiting)}</div>
+          {crate::widgets::facts(facts)}
+          {if imitation{view!{<div class="run-section"><h3>{lang.pick("示范学习","Imitation learning")}</h3><p>{lang.pick("使用独立回合验证动作误差。行为是否达标可在官方仿真中评测。","Action error is measured on a held-out episode. Test the learned behavior in the official simulator.")}</p></div>}.into_any()}else{view!{<div class="run-section"><h3>{lang.pick("平均奖励","Mean reward")}</h3>{crate::train::curve_view(curve,text.curve_waiting)}</div>}.into_any()}}
           <div class="run-section"><h3>{lang.pick("训练环境","Environment")}</h3>
             <p class="endpoint">{format!("{} × 1 · {} {}",gpu_label(&job.gpu),envs,lang.pick("个并行环境","parallel environments"))}</p>
             {has_resource.then(||view!{<p class="note">{resource}</p>})}
@@ -325,6 +386,11 @@ pub fn GpuDetail(
               });
             }>{lang.pick("取消训练","Cancel training")}</button>})}
           </div>
+          <div class="run-section">
+            {parent.map(|id|view!{<p>{format!("{} · {}",lang.pick("父训练","Parent run"),id)}</p>})}
+            {eligible.then(||view!{<button class="secondary" on:click=move |_|resume.run(source.clone())>{lang.pick("从检查点继续训练","Continue from checkpoint")}</button>})}
+            {(has_policy && lab_task.is_some()).then(||view!{<button class="secondary" on:click=move |_|laboratory.set(true)>{lang.pick("对比行为评测","Compare behavior")}</button>})}
+          </div>
           <div class="run-section"><h3>{lang.pick("训练产物","Artifacts")}</h3>
             {job.artifacts.is_empty().then(||view!{<p class="note">{text.no_checkpoints}</p>})}
             <div class="run-artifacts">{job.artifacts.into_iter().map(|a|{
@@ -333,6 +399,7 @@ pub fn GpuDetail(
                 <button class=if simulate {"primary"}else{"secondary"} disabled=move||busy.get() on:click=move |_|{
                   let args=Download{id:id.get_value(),name:a.name.clone()};busy.set(true);spawn_local(async move{
                     match tauri::invoke::<ModelRecord>("gpu_import",args).await {
+                      Ok(_) if simulate && lab_task==Some("sequence")=>{laboratory.set(true);}
                       Ok(record) if simulate=>{handoff.set(Some(record));set_panel.set(Panel::Simulate);}
                       Ok(_)=>{notice.try_set(lang.pick("检查点已加入模型库","Checkpoint imported").into());}
                       Err(e)=>{notice.try_set(e.coded());}
@@ -344,6 +411,9 @@ pub fn GpuDetail(
           {(!job.message.is_empty() && job.phase!="loading_image").then(||view!{<div class="run-section"><h3>{lang.pick("最新状态","Latest update")}</h3><p class="note">{update_message(lang,&job.message).to_owned()}</p></div>})}
         }
       })}
+      <Show when=move||laboratory.get()>
+        <crate::teach::Laboratory locale=locale task=detail.get_untracked().and_then(|j|crate::teach::laboratory_task(&j.task)).unwrap_or("walk") job=Some(id.get_value()) plan=None close=Callback::new(move |_|laboratory.set(false))/>
+      </Show>
       <p role="status">{move||notice.get()}</p>
     </div>}
 }

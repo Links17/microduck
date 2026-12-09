@@ -204,6 +204,7 @@ pub fn TrainPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> 
     let from_sim = open_teaching.0.get_untracked();
     open_teaching.0.set(false);
     let (dialog, set_dialog) = signal(from_sim.then_some(TrainDialog::Teach));
+    let parent = RwSignal::new(None::<studio_core::cloud::Job>);
     let teaching_plan = RwSignal::new(None::<studio_core::cloud::TeachingPlan>);
     let (query, set_query) = signal(String::new());
     let (filter, set_filter) = signal(String::new());
@@ -265,7 +266,33 @@ pub fn TrainPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> 
     };
 
     let (library_path, set_library_path) = signal(None::<String>);
-    if let Some(model) = crate::panel::take_model() {
+    let starting_model = crate::panel::take_model();
+    if let Some((model, id)) = starting_model.as_ref().and_then(|m| {
+        studio_core::cloud::origin_job(m.source.as_deref()).map(|id| (m.clone(), id.to_string()))
+    }) {
+        spawn_local(async move {
+            match crate::gpu::get_job(id).await {
+                Ok(job)
+                    if job
+                        .artifacts
+                        .iter()
+                        .any(|a| a.name == "checkpoint.pt" && a.sha == model.sha256) =>
+                {
+                    manual_selection.set(true);
+                    gpu_selected.set(Some(job.id.clone()));
+                    parent.set(Some(job));
+                    set_dialog.set(Some(TrainDialog::Managed));
+                }
+                Ok(_) => set_error.set(Some(
+                    locale
+                        .get()
+                        .pick("此模型没有匹配的云检查点", "No matching cloud checkpoint")
+                        .to_owned(),
+                )),
+                Err(e) => set_error.set(Some(e.coded())),
+            }
+        });
+    } else if let Some(model) = starting_model {
         set_dialog.set(Some(TrainDialog::Configure));
         if let Some(id) = model.task {
             set_tasks.set(vec![id.clone()]);
@@ -559,7 +586,7 @@ pub fn TrainPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> 
         <section class="panel models-panel training-panel">
             <div class="model-toolbar"><h1>{move || sheet.get().name}</h1>
               <button class="secondary" on:click=move |_|set_dialog.set(Some(TrainDialog::Teach))>{move||locale.get().pick("教鸭子一个动作","Teach a behavior")}</button>
-              <button class="primary" on:click=move |_|{teaching_plan.set(None);set_error.set(None);set_resume_run.set(String::new());set_resume_checkpoint.set(String::new());set_library_path.set(None);set_dialog.set(Some(TrainDialog::Choose));}><span aria-hidden="true">"＋"</span>{move || locale.get().pick("新建训练","New training")}</button>
+              <button class="primary" on:click=move |_|{parent.set(None);teaching_plan.set(None);set_error.set(None);set_resume_run.set(String::new());set_resume_checkpoint.set(String::new());set_library_path.set(None);set_dialog.set(Some(TrainDialog::Choose));}><span aria-hidden="true">"＋"</span>{move || locale.get().pick("新建训练","New training")}</button>
             </div>
             <div class="model-columns">
               <aside class="card model-sidebar train-sidebar">
@@ -598,7 +625,7 @@ pub fn TrainPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> 
               <article class="train-detail">
                 {move || feedback.get().map(|message|view!{<p role="status">{message}</p>})}
                 {move || dialog.get().is_none().then(||error.get()).flatten().map(|e|view!{<p role="alert" class="error-banner">{e}</p>})}
-                    {move || if let Some(id)=gpu_selected.get() {view!{<crate::gpu::GpuDetail locale=locale id=id set_panel=set_panel/>}.into_any()} else { match status.get().and_then(|s|s.view).filter(|v|Some(&v.record.id)==selected_id.get().as_ref() && v.record.phase==TrainingPhase::Running).map(|v|JobView{record:v.record,progress:v.progress,curve:v.curve,logs:v.logs,checkpoints:checkpoints.get()}).or_else(||details.get()) {
+                    {move || if let Some(id)=gpu_selected.get() {view!{<crate::gpu::GpuDetail locale=locale id=id set_panel=set_panel resume=Callback::new(move|job|{teaching_plan.set(None);parent.set(Some(job));set_dialog.set(Some(TrainDialog::Managed));})/>}.into_any()} else { match status.get().and_then(|s|s.view).filter(|v|Some(&v.record.id)==selected_id.get().as_ref() && v.record.phase==TrainingPhase::Running).map(|v|JobView{record:v.record,progress:v.progress,curve:v.curve,logs:v.logs,checkpoints:checkpoints.get()}).or_else(||details.get()) {
                         Some(view) => {
                             let text = copy.get();
                             let JobView {
@@ -644,10 +671,10 @@ pub fn TrainPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> 
               </section></div>
             </Show>
             <Show when=move||dialog.get()==Some(TrainDialog::Teach)>
-              <crate::teach::Teach locale=locale close=Callback::new(move |_|close()) configure=Callback::new(move |plan|{teaching_plan.set(Some(plan));set_dialog.set(Some(TrainDialog::Managed));})/>
+              <crate::teach::Teach locale=locale close=Callback::new(move |_|close()) configure=Callback::new(move |plan|{parent.set(None);teaching_plan.set(Some(plan));set_dialog.set(Some(TrainDialog::Managed));})/>
             </Show>
             <Show when=move||dialog.get()==Some(TrainDialog::Managed)>
-              <crate::gpu::GpuConfigure plan=teaching_plan.get_untracked() locale=locale close=Callback::new(move |_|close()) created=Callback::new(move |job:studio_core::cloud::Job|{
+              <crate::gpu::GpuConfigure parent=parent.get_untracked() plan=teaching_plan.get_untracked() locale=locale close=Callback::new(move |_|close()) created=Callback::new(move |job:studio_core::cloud::Job|{
                 manual_selection.set(true);set_selected_id.set(None);set_details.set(None);gpu_selected.set(Some(job.id.clone()));
                 gpu_jobs.update(|rows|{rows.retain(|r|r.id!=job.id);rows.insert(0,job);});
                 close();

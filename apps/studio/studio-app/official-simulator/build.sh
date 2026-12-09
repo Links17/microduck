@@ -2,7 +2,7 @@
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 revision=a0d6bdcb515a73dbcae72ef6b5d281f18cf5da7d
-key=$(shasum -a 256 "$here/studio.patch" | cut -d' ' -f1)
+key=$(cat "$here/studio.patch" "$here/laboratory.patch" | shasum -a 256 | cut -d' ' -f1)
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/microduck-studio/simulator"
 bundle="$cache/$revision-$key"
 mkdir -p "$cache"
@@ -14,6 +14,7 @@ if [ ! -d "$bundle" ]; then
     GIT_LFS_SKIP_SMUDGE=1 git checkout --detach "$revision"
     git lfs pull
     git apply "$here/studio.patch"
+    git apply "$here/laboratory.patch"
     cd app
     npm ci
     node --test test/studio-policy.test.js
@@ -23,10 +24,10 @@ if [ ! -d "$bundle" ]; then
 fi
 mkdir -p "$TRUNK_STAGING_DIR/official-simulator"
 cp -R "$bundle/." "$TRUNK_STAGING_DIR/official-simulator/"
-cp "$here/teach-preview.js" "$TRUNK_STAGING_DIR/official-simulator/teach-preview.js"
+cp "$here/teach-preview.js" "$here/behavior.mjs" "$here/trials.mjs" "$here/laboratory.mjs" "$here/laboratory.css" "$TRUNK_STAGING_DIR/official-simulator/"
 python3 - "$TRUNK_STAGING_DIR/official-simulator/index.html" <<'PY'
 from pathlib import Path
 import sys
 page = Path(sys.argv[1])
-page.write_text(page.read_text().replace('</body>', '<script type="module" src="./teach-preview.js"></script></body>'))
+page.write_text(page.read_text().replace('</body>', '<script type="module" src="./teach-preview.js"></script><script type="module" src="./laboratory.mjs"></script></body>'))
 PY
