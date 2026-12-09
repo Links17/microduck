@@ -76,8 +76,14 @@ async function run() {
       return {
         repeat: JSON.stringify(one.poses) === JSON.stringify(two.poses),
         passed: one.passed,
+        visible: !window.rl.inputLocked && !window.rl.respawnActive,
       };
     }, task);
+    assert.equal(
+      results.visible,
+      true,
+      "replay view stays visible across resets",
+    );
     assert.equal(
       results.repeat,
       true,
