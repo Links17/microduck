@@ -36,6 +36,32 @@ class Flow(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_startup_timing_uses_gpu_events_and_survives_callback_retry(self):
+        job = self.c.post("/v1/jobs", json=self.spec, headers=self.auth).json()["id"]
+        route = "/agent/" + job + "/event"
+        auth = {"Authorization": "Bearer " + self.s.capability(job)}
+
+        def detail():
+            return self.c.get("/v1/jobs/" + job, headers=self.auth).json()["startup"]
+
+        self.c.post(route, json={"phase": "preparing"}, headers=auth).raise_for_status()
+        self.assertEqual(detail(), {})
+        self.c.post(
+            route,
+            json={"phase": "training", "message": "GPU trainer started"},
+            headers=auth,
+        ).raise_for_status()
+        self.assertIsNone(detail()["first_iteration_ms"])
+        sample = {"phase": "training", "iteration": 1, "first_iteration_seconds": 1.14}
+        self.c.post(route, json=sample, headers=auth).raise_for_status()
+        measured = detail()
+        self.assertEqual(measured["first_iteration_seconds"], 1.14)
+        self.assertGreaterEqual(
+            measured["first_iteration_ms"], measured["trainer_started_ms"]
+        )
+        self.c.post(route, json=sample, headers=auth).raise_for_status()
+        self.assertEqual(detail(), measured)
+
     def test_training_delivery(self):
         def submit():
             return self.c.post("/v1/jobs", json=self.spec, headers=self.auth)

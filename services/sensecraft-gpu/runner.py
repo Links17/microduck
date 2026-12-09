@@ -180,7 +180,7 @@ def main():
         "--agent.logger",
         "tensorboard",
     ]
-    report("training", "CUDA verified; launching training")
+    report("preparing", "CUDA verified; launching training")
     proc = subprocess.Popen(
         cmd,
         stdout=subprocess.PIPE,
@@ -197,6 +197,8 @@ def main():
     with Path("train.log").open("w") as log:
         for line in proc.stdout:
             log.write(line)
+            if "[INFO] Training with: device=cuda" in line:
+                report("training", "GPU trainer started")
             match = re.search(r"Learning iteration\s+(\d+)", line)
             if match:
                 iteration = int(match[1]) + 1
@@ -208,6 +210,10 @@ def main():
                     metrics["reward" if key == "Mean reward" else "episode_length"] = (
                         number
                     )
+            if key == "Iteration time" and iteration == 1:
+                seconds = re.fullmatch(r"([0-9]+(?:[.][0-9]+)?)s", value.strip())
+                if seconds:
+                    metrics["first_iteration_seconds"] = float(seconds[1])
             if key == "ETA" and (
                 time.monotonic() - last_report > 3 or iteration == spec["iterations"]
             ):

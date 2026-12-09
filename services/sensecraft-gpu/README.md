@@ -14,7 +14,7 @@ AUTODL_IMAGE_UUID=<tested Pro image UUID>
 STUDIO_TOKENS={"alice":"<random token of at least 32 characters>"}
 AGENT_SECRET=<separate high entropy signing secret>
 GPU_SPECS=v-32g-p
-TRAINING_TASKS=Mjlab-Velocity-Flat-MicroDuck
+TRAINING_TASKS=Mjlab-Velocity-Flat-MicroDuck,Mjlab-SitStand-Flat-MicroDuck,Mjlab-BallKick-Flat-MicroDuck,Mjlab-Roulade-Flat-MicroDuck
 TRAINING_BUNDLE=/bundle.tar.gz
 DATA_DIR=/data
 PORT=7823
@@ -33,13 +33,13 @@ On macOS configure `~/Library/Application Support/Microduck Studio/sensecraft-gp
 {"url":"https://your-service.example","token":"<Studio token for the user>"}
 ```
 
-Open Training → New training → SenseCraft GPU, choose the task and single card, then submit. Managed, SSH and local runs share the task list, search and status filter. The managed detail view shows the last reported iteration, mean reward, mean episode length, ETA and up to 200 reward samples. Jobs refresh every four seconds. Cancel an active job here to initiate resource cleanup. Download the checkpoint to the model library or download the verified ONNX and open its simulation. The same environment chooser opens the local and SSH workflows.
+Open Training → New training → SenseCraft GPU and explicitly select a behavior and terrain, then a card, iteration count and environment count. The service catalog lists the task IDs allowed for this exact training bundle. Populate TRAINING_TASKS from the bundle’s registered environments for each release. Each submission starts a new policy training run, including when an instance is reused. Managed, SSH and local runs share the task list, search and status filter. The managed detail view shows the last reported iteration, mean reward, mean episode length, ETA and up to 200 reward samples. Jobs refresh every four seconds. Cancel an active job here to initiate resource cleanup. Download the checkpoint to the model library or download the verified ONNX and open its simulation. The same environment chooser opens the local and SSH workflows.
 
 ## Operations
 
 - GPU choices come from the server allowlist of documented AutoDL Pro spec IDs. The Pro API documents the spec table and instance lifecycle. It does not expose a live inventory endpoint. The worker confirms capacity on creation and retries an explicit stock rejection up to three times. See the [AutoDL Pro API](https://www.autodl.com/docs/instance_pro_api/).
 - The API returns an idempotent job ID before allocation. A create timeout is reconciled by exact per-job instance name. If no match appears, inspect the provider account before retrying; a second paid instance must never be created speculatively.
-- The worker processes one allocation at a time. `MAX_JOB_SECONDS` is a wall-clock cap, not a monetary limit. Resources are powered off and released after terminal jobs. Monitor any terminal job whose resource is still allocated/stopping and any long-lived confirming allocation. Provider-side spend alerts remain necessary if the entire control server goes offline.
+- The worker processes one allocation at a time. `MAX_JOB_SECONDS` is a wall-clock cap, not a monetary limit. The worker powers off instances after terminal jobs. A confirmed stopped instance retains its system disk and is reused only by the same owner, GPU spec and image UUID. On a matching submission the worker starts that instance by its UUID. An expired or manually released instance is recreated after checking provider inventory. Retained disks incur AutoDL storage fees. Operators can release idle instances in the provider console. Monitor any terminal job whose resource is still allocated/stopping and any long-lived confirming allocation. Provider-side spend alerts remain necessary if the entire control server goes offline.
 - A failed ONNX export leaves its checkpoint downloadable. The service stores the latest uploaded intermediate and final checkpoint by name and serves immutable bytes by digest. No physical deployment runs.
 - API routes: GET /v1/catalog, POST and GET /v1/jobs, GET /v1/jobs/{id}, POST /v1/jobs/{id}/cancel, GET /v1/jobs/{id}/{checkpoint.pt|policy.onnx}. All require a user Bearer token.
 - Run `python -m unittest test_service test_worker` in an environment with requirements.txt installed.

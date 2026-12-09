@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 import unittest
@@ -32,6 +33,9 @@ class Provider:
             return self.status
         if action == "power_off":
             self.status = "shutdown"
+
+    def exists(self, instance):
+        return self.found is not None
 
     def find(self, name):
         return self.found
@@ -74,7 +78,7 @@ class Lifecycle(unittest.TestCase):
     def tick(self):
         self.w.tick(self.s.job(self.job))
 
-    def test_cancel_after_lost_create_response_releases_exact_instance(self):
+    def test_cancel_after_lost_create_response_parks_exact_instance(self):
         self.p.create = TimeoutError()
         with self.assertRaises(TimeoutError):
             self.tick()
@@ -82,10 +86,80 @@ class Lifecycle(unittest.TestCase):
         self.tick()
         self.tick()
         self.tick()
-        self.assertEqual(
-            self.p.calls, ["create", "status", "power_off", "status", "release"]
+        self.assertEqual(self.p.calls, ["create", "status", "power_off", "status"])
+        self.assertEqual(self.s.job(self.job)["resource"], "parked")
+
+    def test_same_owner_gpu_and_image_boots_parked_instance(self):
+        self.tick()
+        self.s.update(self.job, phase="completed")
+        self.tick()
+        self.tick()
+        self.assertEqual(self.s.job(self.job)["resource"], "parked")
+        second = self.submit_followup()
+        self.w.tick(self.s.job(second))
+        self.w.tick(self.s.job(second))
+        self.assertEqual(self.p.calls.count("create"), 1)
+        self.assertEqual(self.p.calls.count("power_on"), 1)
+        self.assertEqual(self.s.job(second)["instance"], "pro-test")
+        self.assertNotIn("release", self.p.calls)
+
+    def test_other_users_gpus_and_images_do_not_claim_the_instance(self):
+        self.tick()
+        self.s.update(self.job, phase="completed")
+        self.tick()
+        self.tick()
+        second = self.submit_followup()
+        row = self.s.job(second)
+        for changes in (
+            {"owner": "other"},
+            {"spec": json.dumps({"gpu": "other", "image": "accepted-base"})},
+            {"spec": json.dumps({"gpu": "gpu", "image": "new-base"})},
+        ):
+            self.assertFalse(self.w.claim_parked({**row, **changes}))
+
+    def test_expired_parked_instance_is_replaced_after_inventory_confirmation(self):
+        self.tick()
+        self.s.update(self.job, phase="completed")
+        self.tick()
+        self.tick()
+        second = self.submit_followup()
+        self.p.found = None
+        self.w.tick(self.s.job(second))
+        self.w.tick(self.s.job(second))
+        self.assertIsNone(self.s.job(second)["instance"])
+        self.p.create = "pro-new"
+        self.w.tick(self.s.job(second))
+        self.assertEqual(self.s.job(second)["instance"], "pro-new")
+
+    def test_worker_restarts_after_wake_without_another_create_or_power_on(self):
+        self.tick()
+        self.s.update(self.job, phase="completed")
+        self.tick()
+        self.tick()
+        second = self.submit_followup()
+        self.w.tick(self.s.job(second))
+        self.w.tick(self.s.job(second))
+        self.p.status = "running"
+        restarted = Scheduler(self.s, self.p, "image", 7823, 3600)
+        restarted.tick(self.s.job(second))
+        self.assertEqual(self.s.job(second)["resource"], "allocated")
+        self.assertEqual(self.p.calls.count("create"), 1)
+        self.assertEqual(self.p.calls.count("power_on"), 1)
+
+    def submit_followup(self):
+        response = TestClient(create_app(self.s)).post(
+            "/v1/jobs",
+            headers={"Authorization": "Bearer " + "a" * 32},
+            json={
+                "task": "walk",
+                "gpu": "gpu",
+                "environments": 2,
+                "iterations": 2,
+                "key": "followup-key",
+            },
         )
-        self.assertEqual(self.s.job(self.job)["resource"], "released")
+        response.raise_for_status()
+        return response.json()["id"]
 
     def test_new_deployment_keeps_queued_jobs_on_their_submitted_image(self):
         self.w.image = "next-base"

@@ -33,6 +33,9 @@ class Event(BaseModel):
     phase: str
     reward: float | None = Field(default=None, allow_inf_nan=False)
     episode_length: float | None = Field(default=None, allow_inf_nan=False)
+    first_iteration_seconds: float | None = Field(
+        default=None, ge=0, allow_inf_nan=False
+    )
     eta: str | None = Field(default=None, max_length=30)
     iteration: int = Field(default=0, ge=0)
     message: str = Field(default="", max_length=2000)
@@ -54,6 +57,11 @@ class Service:
               phase TEXT NOT NULL DEFAULT 'queued', instance TEXT, resource TEXT DEFAULT 'none',
               iteration INTEGER DEFAULT 0, message TEXT DEFAULT '', created REAL NOT NULL,
               attempts INTEGER DEFAULT 0, retry_at REAL DEFAULT 0, UNIQUE(owner,key));
+            CREATE TABLE IF NOT EXISTS instances(
+              owner TEXT NOT NULL, gpu TEXT NOT NULL, image TEXT NOT NULL, uuid TEXT NOT NULL UNIQUE,
+              PRIMARY KEY(owner,gpu,image));
+            CREATE TABLE IF NOT EXISTS startup(job TEXT PRIMARY KEY,trainer_started_ms INTEGER,
+              first_iteration_ms INTEGER,first_iteration_seconds REAL);
             CREATE TABLE IF NOT EXISTS samples(job TEXT,iteration INTEGER,reward REAL,episode_length REAL,eta TEXT,
               PRIMARY KEY(job,iteration));
             CREATE TABLE IF NOT EXISTS artifacts(job TEXT,name TEXT,sha TEXT,size INTEGER,
@@ -168,6 +176,11 @@ def create_app(s):
     def inspect(job: str, authorization: str = Header()):
         detail = s.view(owned(job, authorization))
         with closing(s.db()) as db:
+            timing = db.execute(
+                "SELECT trainer_started_ms,first_iteration_ms,first_iteration_seconds FROM startup WHERE job=?",
+                (job,),
+            ).fetchone()
+            detail["startup"] = dict(timing) if timing else {}
             detail["samples"] = [
                 dict(r)
                 for r in reversed(
@@ -235,6 +248,17 @@ def create_app(s):
             ).rowcount
             if not changed:
                 raise HTTPException(409)
+            if event.phase == "training":
+                stamp = round(time.time() * 1000)
+                db.execute(
+                    "INSERT OR IGNORE INTO startup(job,trainer_started_ms) VALUES(?,?)",
+                    (job, stamp),
+                )
+                if event.iteration == 1 and event.first_iteration_seconds is not None:
+                    db.execute(
+                        "UPDATE startup SET first_iteration_ms=?,first_iteration_seconds=? WHERE job=? AND first_iteration_ms IS NULL",
+                        (stamp, event.first_iteration_seconds, job),
+                    )
             if event.reward is not None:
                 db.execute(
                     "INSERT OR REPLACE INTO samples VALUES(?,?,?,?,?)",

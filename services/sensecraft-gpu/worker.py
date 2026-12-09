@@ -45,18 +45,23 @@ class AutoDL:
             )
         return result["data"]
 
-    def find(self, name):
+    def instances(self):
         page = 1
         while True:
             result = self.call("list", {"page_index": page, "page_size": 100})
-            matches = [r["uuid"] for r in result["list"] if r.get("name") == name]
-            if len(matches) > 1:
-                raise RuntimeError("Ambiguous AutoDL instance name")
-            if matches:
-                return matches[0]
+            yield from result["list"]
             if page >= result["max_page"]:
-                return None
+                return
             page += 1
+
+    def find(self, name):
+        matches = [r["uuid"] for r in self.instances() if r.get("name") == name]
+        if len(matches) > 1:
+            raise RuntimeError("Ambiguous AutoDL instance name")
+        return next(iter(matches), None)
+
+    def exists(self, instance):
+        return any(row["uuid"] == instance for row in self.instances())
 
 
 class Scheduler:
@@ -70,6 +75,64 @@ class Scheduler:
         )
         self.links = {}
         self.next_snapshot = 0.0
+
+    def pool_key(self, row):
+        spec = json.loads(row["spec"])
+        return row["owner"], spec["gpu"], spec.get("image", self.image)
+
+    def park(self, row):
+        with closing(self.s.db()) as db, db:
+            db.execute(
+                "INSERT INTO instances VALUES(?,?,?,?) ON CONFLICT(owner,gpu,image) DO UPDATE SET uuid=excluded.uuid",
+                (*self.pool_key(row), row["instance"]),
+            )
+            db.execute("UPDATE jobs SET resource='parked' WHERE id=?", (row["id"],))
+
+    def claim_parked(self, row):
+        with closing(self.s.db()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            candidate = db.execute(
+                "SELECT uuid FROM instances WHERE owner=? AND gpu=? AND image=?",
+                self.pool_key(row),
+            ).fetchone()
+            if not candidate:
+                return False
+            db.execute(
+                "UPDATE jobs SET instance=?,resource='resuming',phase='resuming',attempts=0 WHERE id=? AND resource='none' AND phase='queued'",
+                (candidate["uuid"], row["id"]),
+            )
+            return True
+
+    def wake(self, row):
+        job, instance = row["id"], row["instance"]
+        if time.time() < row["retry_at"]:
+            return
+        if not self.p.exists(instance):
+            with closing(self.s.db()) as db, db:
+                db.execute("DELETE FROM instances WHERE uuid=?", (instance,))
+                db.execute(
+                    "UPDATE jobs SET instance=NULL,resource='none',phase=CASE WHEN phase='cancelled' THEN phase ELSE 'queued' END,attempts=0,retry_at=0 WHERE id=?",
+                    (job,),
+                )
+            return
+        args = {"instance_uuid": instance}
+        status = self.p.call("status", args, "GET")
+        if status == "running":
+            self.s.update(job, resource="allocated", retry_at=0)
+        elif status in ("shutdown", "stopped", "power_off"):
+            self.s.update(job, retry_at=time.time() + 30, attempts=row["attempts"] + 1)
+            try:
+                self.p.call("power_on", {**args, "payload": "gpu"})
+            except Rejected as exc:
+                if "暂无库存" in str(exc) and row["attempts"] < 2:
+                    return
+                with closing(self.s.db()) as db, db:
+                    db.execute(
+                        "UPDATE jobs SET phase='failed',message=? WHERE id=? AND phase NOT IN ('cancelled','completed','failed')",
+                        (str(exc), job),
+                    )
+            else:
+                self.s.update(job, resource="booting", retry_at=time.time() + 30)
 
     def tick(self, row):
         job, instance = row["id"], row["instance"]
@@ -90,13 +153,22 @@ class Scheduler:
             if row["resource"] == "releasing" and not self.p.find(name):
                 self.s.update(job, resource="released")
                 return
-            if instance and row["resource"] != "released":
+            if instance and row["resource"] not in ("released", "parked"):
+                if (
+                    row["resource"] in ("resuming", "booting")
+                    and time.time() < row["retry_at"]
+                ):
+                    return
                 args = {"instance_uuid": instance}
                 status = self.p.call("status", args, "GET")
                 if status in ("shutdown", "stopped", "power_off"):
-                    self.s.update(job, resource="releasing")
-                    self.p.call("release", args)
-                    self.s.update(job, resource="released")
+                    if (
+                        row["resource"] == "releasing"
+                    ):  # Finish a release initiated by older workers.
+                        self.p.call("release", args)
+                        self.s.update(job, resource="released")
+                    else:
+                        self.park(row)
                 elif status == "running":
                     self.p.call("power_off", args)
                     self.s.update(job, resource="stopping")
@@ -106,6 +178,8 @@ class Scheduler:
             return
         if not instance:
             if time.time() < row["retry_at"]:
+                return
+            if self.claim_parked(row):
                 return
             with closing(self.s.db()) as db, db:
                 claimed = db.execute(
@@ -142,6 +216,16 @@ class Scheduler:
                     )
                 return
             self.s.update(job, instance=instance, resource="allocated")
+            return
+        if row["resource"] in ("booting", "resuming"):
+            if (
+                row["resource"] == "booting"
+                and self.p.call("status", {"instance_uuid": instance}, "GET")
+                == "running"
+            ):
+                self.s.update(job, resource="allocated", retry_at=0)
+            else:
+                self.wake(row)
             return
         if job in self.links and self.links[job].poll() is None:
             return
@@ -181,6 +265,8 @@ class Scheduler:
             + job
             + "\n"
         )
+        # The dedicated instance has one job at a time. Reclaim older managed workspaces after reboot.
+        script += 'for d in /root/scgpu/*; do [[ "$d" != "$PWD" && ${d##*/} =~ ^[a-f0-9]{32}$ && -f "$d/runner.py" && -d "$d/started" && ! -L "$d" ]] && rm -rf -- "$d"; done\n'
         script += "cat > runner.py <<'SCGPU_PY'\n" + RUNNER + "\nSCGPU_PY\n"
         script += "if test -r /etc/network_turbo; then source /etc/network_turbo >/dev/null 2>&1 || true; fi\nexport NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost\n"
         script += (
@@ -246,7 +332,7 @@ def run():
     while True:
         with closing(s.db()) as db:
             rows = db.execute(
-                "SELECT * FROM jobs WHERE resource!='released' AND (instance IS NOT NULL OR resource='confirming' OR phase NOT IN ('completed','failed','cancelled')) ORDER BY created"
+                "SELECT * FROM jobs WHERE resource NOT IN ('released','parked') AND (instance IS NOT NULL OR resource='confirming' OR phase NOT IN ('completed','failed','cancelled')) ORDER BY created"
             ).fetchall()
         # Single-card pilot: drain the current allocation before provisioning the next.
         live = [r for r in rows if r["instance"] or r["resource"] == "confirming"]
