@@ -244,10 +244,10 @@ index 0000000..3dab5b3
 +.studio-moves :focus-visible,.move-file:focus-within {outline:2px solid #eeb56c; outline-offset:2px}
 diff --git a/app/src/ui/StudioMoves.jsx b/app/src/ui/StudioMoves.jsx
 new file mode 100644
-index 0000000..385d295
+index 0000000..254bfae
 --- /dev/null
 +++ b/app/src/ui/StudioMoves.jsx
-@@ -0,0 +1,72 @@
+@@ -0,0 +1,75 @@
 +import React, { useEffect, useState } from "react";
 +import "./StudioMoves.css";
 +import { gameApi, useGame } from "../store.js";
@@ -268,6 +268,9 @@ index 0000000..385d295
 +  useEffect(() => {
 +    if (invoke) invoke("models_list", {query:null}).then(rows => {
 +      setModels(rows.filter(row => row.kind === "onnx"));
++      const initialId = new URLSearchParams(location.search).get("model");
++      const initial = rows.find(row => row.id === initialId);
++      if (initial?.task?.startsWith("Mjlab-Velocity-")) setSlot("walk");
 +    }).catch(e => setError(String(e.message || e)));
 +  }, [invoke]);
 +  async function load() {

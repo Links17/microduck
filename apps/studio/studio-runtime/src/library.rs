@@ -28,7 +28,7 @@ use crate::supervisor::LaunchSpec;
 use crate::training::{TrainingTarget, identifier, quote};
 
 /// The gate already refuses anything larger; the library keeps the same cap.
-const MAX_MODEL_BYTES: u64 = 64 * 1024 * 1024;
+pub(crate) const MAX_MODEL_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]

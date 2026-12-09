@@ -20,7 +20,16 @@ async function run() {
   try {
     browser = await chromium.launch({ executablePath: process.env.CHROME_EXECUTABLE, args: ["--enable-unsafe-swiftshader"] });
     const page = await browser.newPage();
-    await page.goto("http://127.0.0.1:" + server.address().port + "/index.html?boot=1");
+    const base = "http://127.0.0.1:" + server.address().port + "/index.html?boot=1";
+    await page.addInitScript(() => {
+      window.__TAURI__ = {core:{invoke:async () => [
+        {id:"training-run", name:"cloud-policy", kind:"onnx", task:"Mjlab-Velocity-Flat-MicroDuck"}
+      ]}};
+    });
+    await page.goto(base + "&model=training-run");
+    await page.getByRole("option", {name:"cloud-policy"}).waitFor({state:"attached"});
+    assert.equal(await page.getByLabel("动作类型").inputValue(), "walk");
+    await page.goto(base);
     await page.waitForFunction(() => window.rl?.sessions.walk && !window.rl.inputLocked, null, { timeout: 90000 });
     await page.getByText("Sit / Stand", {exact:true}).waitFor();
     await page.getByText(/drag to orbit.*scroll to zoom/i).waitFor();

@@ -4,7 +4,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 use std::{io::Read, path::Path, time::Duration};
 use studio_core::{
     Error, ErrorCode, Result,
-    cloud::{Catalog, Job, Submission},
+    cloud::{Artifact, Catalog, Job, Submission},
 };
 
 #[derive(Deserialize)]
@@ -27,20 +27,7 @@ impl Client {
         })?;
         let client: Self = serde_json::from_slice(&bytes)
             .map_err(|_| error("Invalid SenseCraft service configuration"))?;
-        let endpoint =
-            url::Url::parse(&client.url).map_err(|_| error("Invalid SenseCraft service URL"))?;
-        let local = matches!(
-            endpoint.host_str(),
-            Some("127.0.0.1" | "localhost" | "[::1]")
-        );
-        if !endpoint.username().is_empty()
-            || endpoint.password().is_some()
-            || endpoint.query().is_some()
-            || endpoint.fragment().is_some()
-            || !(endpoint.scheme() == "https" || (endpoint.scheme() == "http" && local))
-        {
-            return Err(error("Use HTTPS for remote SenseCraft services"));
-        }
+        validate_endpoint(&client.url)?;
         Ok(client)
     }
 
@@ -94,22 +81,10 @@ impl Client {
             .iter()
             .find(|a| a.name == name)
             .ok_or_else(|| error("Artifact not available"))?;
-        if artifact.size > 64 * 1024 * 1024 {
-            return Err(error("Artifact exceeds the Studio model library limit"));
-        }
+        validate_download_size(name, artifact.size)?;
         let dir = tempfile::tempdir()?;
         let path = dir.path().join(format!("sensecraft-{}-{name}", &id[..8]));
-        let reply = self
-            .request("GET", &format!("jobs/{id}/{name}"))
-            .call()
-            .map_err(|e| error(e.to_string()))?;
-        let copied = std::io::copy(
-            &mut reply.into_reader().take(artifact.size + 1),
-            &mut std::fs::File::create(&path)?,
-        )?;
-        if copied != artifact.size || sha256_file(&path)? != artifact.sha {
-            return Err(error("Downloaded model failed verification"));
-        }
+        self.download(id, artifact, &path)?;
         library.import_as(
             &path,
             ModelOrigin::Fetched,
@@ -117,6 +92,49 @@ impl Client {
             Some(job.task),
         )
     }
+    fn download(&self, id: &str, artifact: &Artifact, path: &Path) -> Result<()> {
+        let reply = self
+            .request("GET", &format!("jobs/{id}/{}", artifact.name))
+            .call()
+            .map_err(|e| error(e.to_string()))?;
+        let copied = std::io::copy(
+            &mut reply.into_reader().take(artifact.size + 1),
+            &mut std::fs::File::create(path)?,
+        )?;
+        if copied != artifact.size || sha256_file(path)? != artifact.sha {
+            return Err(error("Downloaded model failed verification"));
+        }
+        Ok(())
+    }
+}
+
+fn validate_endpoint(raw: &str) -> Result<()> {
+    let endpoint = url::Url::parse(raw).map_err(|_| error("Invalid SenseCraft service URL"))?;
+    let local = matches!(
+        endpoint.host_str(),
+        Some("127.0.0.1" | "localhost" | "[::1]")
+    );
+    if !endpoint.username().is_empty()
+        || endpoint.password().is_some()
+        || endpoint.query().is_some()
+        || endpoint.fragment().is_some()
+        || !(endpoint.scheme() == "https" || (endpoint.scheme() == "http" && local))
+    {
+        return Err(error("Use HTTPS for remote SenseCraft services"));
+    }
+    Ok(())
+}
+
+fn validate_download_size(name: &str, size: u64) -> Result<()> {
+    let limit = if name == "policy.onnx" {
+        crate::library::MAX_MODEL_BYTES
+    } else {
+        1 << 30 // Maximum artifact accepted by the SenseCraft service.
+    };
+    if size > limit {
+        return Err(error(format!("Artifact exceeds the {limit}-byte limit")));
+    }
+    Ok(())
 }
 
 fn valid_job_id(id: &str) -> bool {
@@ -126,6 +144,67 @@ fn valid_job_id(id: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fetching_a_checkpoint_verifies_the_bytes_before_library_import() {
+        use std::{io::Write, net::TcpListener, thread};
+        const ID: &str = "0123456789abcdef0123456789abcdef";
+        let root = tempfile::tempdir().unwrap();
+        let library = Library::new(root.path().join("models"));
+        let file = root.path().join("source.pt");
+        std::fs::write(&file, b"checkpoint").unwrap();
+        let job = serde_json::json!({
+            "id":ID,"task":"walk","gpu":"v-32g-p","phase":"completed","iteration":2,
+            "iterations":2,"resource":"released","message":"","artifacts":[{
+                "name":"checkpoint.pt","sha":sha256_file(&file).unwrap(),"size":10
+            }]
+        })
+        .to_string();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = Client {
+            url: format!("http://{}", listener.local_addr().unwrap()),
+            token: "desktop".into(),
+        };
+        let server = thread::spawn(move || {
+            for body in [job.as_bytes(), b"corrupted!", job.as_bytes(), b"checkpoint"] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    let mut byte = [0u8];
+                    stream.read_exact(&mut byte).unwrap();
+                    request.push(byte[0]);
+                }
+                assert!(
+                    String::from_utf8(request)
+                        .unwrap()
+                        .contains("Authorization: Bearer desktop")
+                );
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                )
+                .unwrap();
+                stream.write_all(body).unwrap();
+            }
+        });
+        assert!(client.import(ID, "checkpoint.pt", &library).is_err());
+        assert!(library.list().unwrap().is_empty());
+        let record = client.import(ID, "checkpoint.pt", &library).unwrap();
+        assert_eq!(record.task.as_deref(), Some("walk"));
+        assert_eq!(
+            std::fs::read(root.path().join("models").join(&record.file)).unwrap(),
+            b"checkpoint"
+        );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn large_checkpoints_use_the_service_upload_limit() {
+        assert!(validate_download_size("checkpoint.pt", 65 * 1024 * 1024).is_ok());
+        assert!(validate_download_size("policy.onnx", 65 * 1024 * 1024).is_err());
+        assert!(validate_download_size("checkpoint.pt", (1 << 30) + 1).is_err());
+    }
 
     #[test]
     fn only_loopback_services_may_use_http() {

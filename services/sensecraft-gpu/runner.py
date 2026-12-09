@@ -1,5 +1,6 @@
 """Executed inside one leased GPU. Only receives a capability for its own job."""
 
+import ctypes
 import hashlib
 import json
 import os
@@ -127,6 +128,19 @@ def main():
             lock.read_text().replace(
                 "https://files.pythonhosted.org/packages/", mirror.rstrip("/") + "/"
             )
+        )
+
+    try:
+        ctypes.CDLL("libEGL.so.1")
+    except OSError:
+        os.environ["DEBIAN_FRONTEND"] = "noninteractive"
+        prepare(
+            ["apt-get", "-o", "Acquire::Retries=2", "update", "-qq"],
+            "Preparing EGL for MuJoCo",
+        )
+        prepare(
+            ["apt-get", "-y", "--no-install-recommends", "install", "libegl1"],
+            "Installing EGL for MuJoCo",
         )
 
     if not shutil.which("uv"):
