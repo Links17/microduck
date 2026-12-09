@@ -17,6 +17,7 @@ class Provider:
     def call(self, action, args, method="POST"):
         self.calls.append(action)
         if action == "create":
+            self.requested_image = args["image_uuid"]
             if isinstance(self.create, Exception):
                 raise self.create
             return self.create
@@ -36,7 +37,15 @@ class Lifecycle(unittest.TestCase):
         root = Path(self.temp.name)
         path = root / "bundle"
         path.write_bytes(b"bundle")
-        self.s = Service(root, path, ["walk"], ["gpu"], {"owner": "a" * 32}, "k" * 32)
+        self.s = Service(
+            root,
+            path,
+            ["walk"],
+            ["gpu"],
+            {"owner": "a" * 32},
+            "k" * 32,
+            "accepted-base",
+        )
         self.p = Provider()
         self.w = Scheduler(self.s, self.p, "image", 7823, 3600)
         self.job = (
@@ -70,6 +79,11 @@ class Lifecycle(unittest.TestCase):
             self.p.calls, ["create", "status", "power_off", "status", "release"]
         )
         self.assertEqual(self.s.job(self.job)["resource"], "released")
+
+    def test_new_deployment_keeps_queued_jobs_on_their_submitted_image(self):
+        self.w.image = "next-base"
+        self.tick()
+        self.assertEqual(self.p.requested_image, "accepted-base")
 
     def test_stock_conflict_is_bounded(self):
         self.p.create = Rejected(

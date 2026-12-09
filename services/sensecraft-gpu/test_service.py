@@ -21,6 +21,7 @@ class Flow(unittest.TestCase):
             ["gpu"],
             {"alice": "a" * 40, "bob": "b" * 40},
             "k" * 48,
+            "accepted-base",
         )
         self.c = TestClient(create_app(self.s))
         self.auth = {"Authorization": "Bearer " + "a" * 40}
@@ -40,7 +41,10 @@ class Flow(unittest.TestCase):
             return self.c.post("/v1/jobs", json=self.spec, headers=self.auth)
 
         job = submit().json()["id"]
+        self.s.image = "next-image"
+        self.s.digest = "new-bundle"
         self.assertEqual(submit().json()["id"], job)
+        self.s.digest = hashlib.sha256(b"fixture").hexdigest()
         self.spec["iterations"] = 3
         self.assertEqual(submit().status_code, 409)
         self.assertEqual(

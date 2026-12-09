@@ -43,3 +43,9 @@ Open Training → SenseCraft GPU, choose the task and single card, then submit. 
 - A failed ONNX export leaves its checkpoint downloadable. The service stores the latest uploaded intermediate and final checkpoint by name and serves immutable bytes by digest. No physical deployment runs.
 - API routes: GET /v1/catalog, POST and GET /v1/jobs, GET /v1/jobs/{id}, POST /v1/jobs/{id}/cancel, GET /v1/jobs/{id}/{checkpoint.pt|policy.onnx}. All require a user Bearer token.
 - Run `python -m unittest test_service test_worker` in an environment with requirements.txt installed.
+
+## Reuse the validated GPU image
+
+Set `AUTODL_IMAGE_UUID` in the worker deployment to the private Pro image that passed acceptance. The API records that exact UUID when the job is submitted. Queued jobs and allocation retries keep their selected image across a deployment update. The image carries the Linux CUDA runtime, Python interpreter, uv package cache, EGL library and compiled Warp kernels. The runner still downloads the pinned project bundle for each job and synchronizes its lockfile. A new task or source revision can reuse the image and fetch only changed dependencies.
+
+Version image updates separately from training jobs. Validate the checkpoint and ONNX through Studio, including inference in the official scene. Before snapshotting a candidate, persist its artifacts, remove the per-job workspace and credentials, and keep the dependency caches on the system disk. Power off the candidate and use AutoDL's image save operation. Wait for the private image to reach `finished`, then run a short training and export from a fresh instance of that UUID. After verification, record the image UUID and training bundle SHA256 in the deployment configuration. Keep the previous UUID available for rollback.

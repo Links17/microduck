@@ -121,7 +121,7 @@ class Scheduler:
                         "expand_system_disk_by_gb": 0,
                         "gpu_spec_uuid": spec["gpu"],
                         "cuda_v_from": int(os.getenv("CUDA_MIN", "128")),
-                        "image_uuid": self.image,
+                        "image_uuid": spec.get("image", self.image),
                         "instance_name": name,
                     },
                 )

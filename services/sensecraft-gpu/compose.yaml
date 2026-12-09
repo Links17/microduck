@@ -5,6 +5,7 @@ x-common: &common
   GPU_SPECS: ${GPU_SPECS:?}
   TRAINING_BUNDLE: /bundle.tar.gz
   DATA_DIR: /data
+  AUTODL_IMAGE_UUID: ${AUTODL_IMAGE_UUID:?}
 
 services:
   api:
@@ -18,7 +19,6 @@ services:
     environment:
       <<: *common
       AUTODL_API_TOKEN: ${AUTODL_API_TOKEN:?}
-      AUTODL_IMAGE_UUID: ${AUTODL_IMAGE_UUID:?}
       MAX_JOB_SECONDS: ${MAX_JOB_SECONDS:-3600}
       CUDA_MIN: ${CUDA_MIN:-128}
       WHEEL_MIRROR: ${WHEEL_MIRROR:-}

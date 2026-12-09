@@ -36,7 +36,8 @@ class Event(BaseModel):
 
 
 class Service:
-    def __init__(self, root, bundle, tasks, gpus, tokens, secret):
+    def __init__(self, root, bundle, tasks, gpus, tokens, secret, image):
+        self.image = image
         self.root, self.bundle = Path(root), Path(bundle)
         self.tasks, self.gpus, self.tokens, self.secret = tasks, gpus, tokens, secret
         self.root.mkdir(parents=True, exist_ok=True)
@@ -84,6 +85,7 @@ class Service:
 
     def view(self, row):
         spec = json.loads(row["spec"])
+        spec.pop("image", None)
         with closing(self.db()) as db:
             artifacts = [
                 dict(a)
@@ -126,8 +128,9 @@ def create_app(s):
         owner = s.user(authorization)
         if spec.task not in s.tasks or spec.gpu not in s.gpus:
             raise HTTPException(422, "Unknown task or GPU")
+        submitted = spec.model_dump(exclude={"key"})
         data = json.dumps(
-            {**spec.model_dump(exclude={"key"}), "bundle": s.digest}, sort_keys=True
+            {**submitted, "bundle": s.digest, "image": s.image}, sort_keys=True
         )
         with closing(s.db()) as db, db:
             db.execute(
@@ -137,7 +140,8 @@ def create_app(s):
             row = db.execute(
                 "SELECT * FROM jobs WHERE owner=? AND key=?", (owner, spec.key)
             ).fetchone()
-            if json.loads(row["spec"]) != json.loads(data):
+            stored = json.loads(row["spec"])
+            if any(stored.get(key) != value for key, value in submitted.items()):
                 raise HTTPException(
                     409, "Submission key already used with different parameters"
                 )
@@ -277,4 +281,5 @@ def configured():
         os.environ["GPU_SPECS"].split(","),
         tokens,
         os.environ["AGENT_SECRET"],
+        os.environ["AUTODL_IMAGE_UUID"],
     )
