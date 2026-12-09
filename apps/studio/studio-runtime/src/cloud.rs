@@ -172,7 +172,16 @@ mod tests {
             token: "desktop".into(),
         };
         let server = thread::spawn(move || {
-            for body in [job.as_bytes(), b"corrupted!", job.as_bytes(), b"checkpoint"] {
+            for body in [
+                job.as_bytes(),
+                b"short",
+                job.as_bytes(),
+                b"checkpoint!",
+                job.as_bytes(),
+                b"corrupted!",
+                job.as_bytes(),
+                b"checkpoint",
+            ] {
                 let (mut stream, _) = listener.accept().unwrap();
                 let mut request = Vec::new();
                 while !request.ends_with(b"\r\n\r\n") {
@@ -194,8 +203,11 @@ mod tests {
                 stream.write_all(body).unwrap();
             }
         });
-        assert!(client.import(ID, "checkpoint.pt", &library).is_err());
-        assert!(library.list().unwrap().is_empty());
+        for _ in 0..3 {
+            let failure = client.import(ID, "checkpoint.pt", &library).unwrap_err();
+            assert!(failure.coded().contains("failed verification"));
+            assert!(library.list().unwrap().is_empty());
+        }
         let record = client.import(ID, "checkpoint.pt", &library).unwrap();
         assert_eq!(record.task.as_deref(), Some("walk"));
         assert_eq!(
