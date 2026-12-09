@@ -72,6 +72,123 @@ index 9b8089c..6f730df 100644
        {!touchMode && (
          <>
            <Quickbar />
+diff --git a/app/src/ui/StudioMoves.css b/app/src/ui/StudioMoves.css
+new file mode 100644
+index 0000000..3dab5b3
+--- /dev/null
++++ b/app/src/ui/StudioMoves.css
+@@ -0,0 +1,33 @@
++.studio-moves {
++  position:absolute; inset:16px 16px auto auto; z-index:20; pointer-events:auto;
++  max-width:calc(100% - 32px); max-height:calc(100% - 32px); overflow:auto;
++  color:#f4f1ec; background:#232326; border:1px solid #454447; border-radius:12px;
++  box-shadow:0 6px 24px #0005; color-scheme:dark;
++  font:13px/1.45 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;
++}
++.studio-moves[open] {width:272px}
++.studio-moves summary {display:flex; align-items:center; justify-content:space-between; gap:18px; cursor:pointer; list-style:none; padding:10px 14px; font-weight:600}
++.studio-moves summary::-webkit-details-marker {display:none}
++.studio-moves summary::after {content:""; width:6px; height:6px; border:solid #bab7b3; border-width:0 1.5px 1.5px 0; transform:rotate(45deg)}
++.studio-moves[open] summary::after {transform:rotate(225deg)}
++.studio-moves fieldset {min-width:0; display:grid; gap:12px; border:0; border-top:1px solid #404044; margin:0; padding:14px}
++.studio-moves button,.studio-moves select,.studio-moves input {font:inherit; box-sizing:border-box}
++.studio-moves button {cursor:pointer; border:0}
++.move-source {display:flex; padding:3px; border-radius:8px; background:#19191c}
++.move-source button {flex:1; padding:5px; border-radius:6px; background:transparent; color:#aaa8a6}
++.move-source button[aria-pressed=true] {background:#3d3c3f; color:white}
++.studio-moves select,.studio-moves input[type=number],.move-file {width:100%; min-width:0; height:34px; padding:0 10px; background:#2e2e32; color:#eee; border:1px solid #4c4b50; border-radius:7px}
++.move-file {box-sizing:border-box; display:flex; align-items:center; position:relative; cursor:pointer}
++.move-file input {position:absolute; inset:0; width:100%; opacity:0; cursor:pointer}
++.move-file span,.move-active span {overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
++.move-fields {display:flex; gap:10px}
++.move-fields label {flex:1; min-width:0; display:grid; gap:5px; font-size:12px; color:#c5c3bf}
++.move-fields label:nth-child(2) {flex:0 0 84px}
++.move-load {height:35px; border-radius:7px; background:#eea43c; color:#261805; font-weight:600!important}
++.move-load:disabled {background:#38383b; color:#969396; cursor:default}
++.move-active {display:flex; align-items:center; gap:5px; border-top:1px solid #414044; padding-top:10px; font-size:12px}
++.move-active span {flex:1; min-width:0}
++.move-active kbd {border:1px solid #555; border-radius:3px; padding:0 3px}
++.move-active button {color:#efb469; background:none; padding:3px}
++.studio-moves output {color:#ffb2a8; overflow-wrap:anywhere}
++.studio-moves :focus-visible,.move-file:focus-within {outline:2px solid #eeb56c; outline-offset:2px}
+diff --git a/app/src/ui/StudioMoves.jsx b/app/src/ui/StudioMoves.jsx
+new file mode 100644
+index 0000000..d9c21b0
+--- /dev/null
++++ b/app/src/ui/StudioMoves.jsx
+@@ -0,0 +1,72 @@
++import React, { useEffect, useState } from "react";
++import "./StudioMoves.css";
++import { gameApi, useGame } from "../store.js";
++
++export default function StudioMoves() {
++  const english = window.frameElement?.lang === "en";
++  const t = (zh, en) => english ? en : zh;
++  const [source, setSource] = useState("library");
++  const [models, setModels] = useState([]);
++  const [id, select] = useState(new URLSearchParams(location.search).get("model") || "");
++  const [slot, setSlot] = useState("trick");
++  const [seconds, setSeconds] = useState(5);
++  const [file, setFile] = useState(null);
++  const [busy, setBusy] = useState(false);
++  const [error, setError] = useState("");
++  const policy = useGame(s => s.customPolicy);
++  const invoke = window.parent.__TAURI__?.core.invoke;
++  useEffect(() => {
++    if (invoke) invoke("models_list", {query:null}).then(rows => {
++      setModels(rows.filter(row => row.kind === "onnx"));
++    }).catch(e => setError(String(e.message || e)));
++  }, [invoke]);
++  async function load() {
++    setBusy(true);
++    setError("");
++    try {
++      const model = models.find(row => row.id === id);
++      const data = source === "file" ? await file.arrayBuffer() : await invoke("simulation_model_bytes", {id});
++      await gameApi.loadCustomPolicy({bytes:new Uint8Array(data), manifest:{
++        name:source === "file" ? file.name : model.name, kind:slot === "trick" ? "episodic" : "perpetual",
++        slot, duration_s:Number(seconds)
++      }});
++    } catch(e) { setError(String(e.message || e)); }
++    finally { setBusy(false); }
++  }
++  const isFile = source === "file";
++  const invalidDuration = slot === "trick" && !(seconds >= 0.2 && seconds <= 30);
++  const active = policy?.status === "active";
++  const failure = error || policy?.error;
++  return <details className="studio-moves" open={Boolean(new URLSearchParams(location.search).get("model"))}>
++    <summary>{t("本地动作", "Local moves")}</summary>
++    <fieldset disabled={busy}>
++      <div className="move-source" role="group" aria-label={t("模型来源", "Model source")}>
++        <button type="button" aria-pressed={!isFile} onClick={() => setSource("library")}>{t("模型库","Library")}</button>
++        <button type="button" aria-pressed={isFile} onClick={() => setSource("file")}>{t("本地文件","Local file")}</button>
++      </div>
++      {isFile ? <label className="move-file">
++        <span>{file?.name || t("选择 ONNX 文件…", "Choose an ONNX file…")}</span>
++        <input type="file" accept=".onnx" onChange={e => setFile(e.target.files[0])}/>
++      </label> : <select aria-label={t("模型库","Library")} value={id} onChange={e => select(e.target.value)}>
++        <option value="">{t("选择模型…","Select model…")}</option>
++        {models.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
++      </select>}
++      <div className="move-fields">
++        <label>{t("动作类型","Action type")}<select value={slot} onChange={e => setSlot(e.target.value)}>
++          <option value="trick">{t("限时动作","Timed move")}</option>
++          <option value="walk">{t("步态","Gait")}</option><option value="sitstand">{t("坐站","Sit / stand")}</option>
++        </select></label>
++        {slot === "trick" && <label>{t("时长（秒）","Seconds")}<input type="number" min="0.2" max="30" step="0.1" value={seconds} onChange={e => setSeconds(e.target.value)}/></label>}
++      </div>
++      <button className="move-load" disabled={(isFile ? !file : !id) || invalidDuration} onClick={load}>
++        {busy ? t("加载中…","Loading…") : t("加载动作","Load move")}
++      </button>
++      {failure && <output role="alert">{failure}</output>}
++      {active && <div className="move-active">
++        <span title={policy.name}>{policy.name}</span>
++        {policy.slot === "trick" && <kbd title={t("按 R 执行","Press R to run")}>R</kbd>}
++        <button type="button" onClick={() => gameApi.clearCustomPolicy()}>{t("恢复官方动作","Restore default")}</button>
++      </div>}
++    </fieldset>
++  </details>;
++}
 diff --git a/app/src/ui/TitleMenu.jsx b/app/src/ui/TitleMenu.jsx
 index c579860..53f6cb2 100644
 --- a/app/src/ui/TitleMenu.jsx
@@ -92,61 +209,6 @@ index c579860..53f6cb2 100644
  
        {/* Loading gate: one centered spinner on bare ink until logo,
            fonts, the duck stage's assets and the game boot are all in -
-diff --git a/app/src/ui/StudioMoves.jsx b/app/src/ui/StudioMoves.jsx
-new file mode 100644
-index 0000000..c249bb3
---- /dev/null
-+++ b/app/src/ui/StudioMoves.jsx
-@@ -0,0 +1,49 @@
-+import React, { useEffect, useState } from "react";
-+import { gameApi, useGame } from "../store.js";
-+
-+export default function StudioMoves() {
-+  const [models, setModels] = useState([]);
-+  const [id, select] = useState(new URLSearchParams(location.search).get("model") || "");
-+  const [slot, setSlot] = useState("trick");
-+  const [seconds, setSeconds] = useState(5);
-+  const [file, setFile] = useState(null);
-+  const [busy, setBusy] = useState(false);
-+  const [error, setError] = useState("");
-+  const policy = useGame(s => s.customPolicy);
-+  const invoke = window.parent.__TAURI__?.core.invoke;
-+  useEffect(() => {
-+    if (invoke) invoke("models_list", {query:null}).then(rows => {
-+      setModels(rows.filter(row => row.kind === "onnx"));
-+    }).catch(e => setError(String(e.message || e)));
-+  }, [invoke]);
-+  async function load() {
-+    setBusy(true);
-+    setError("");
-+    try {
-+      const model = models.find(row => row.id === id);
-+      const data = file ? await file.arrayBuffer() : await invoke("simulation_model_bytes", {id});
-+      await gameApi.loadCustomPolicy({bytes:new Uint8Array(data), manifest:{
-+        name:file?.name || model.name, kind:slot === "trick" ? "episodic" : "perpetual",
-+        slot, duration_s:Number(seconds)
-+      }});
-+    } catch(e) { setError(String(e.message || e)); }
-+    finally { setBusy(false); }
-+  }
-+  return <details open={Boolean(new URLSearchParams(location.search).get("model"))}
-+    style={{position:"absolute",right:16,top:16,zIndex:20,pointerEvents:"auto",background:"#191b20",color:"white",padding:10,borderRadius:8}}>
-+    <summary>本地动作 / Local moves</summary>
-+    <fieldset disabled={busy} style={{display:"grid",gap:8}}>
-+      <label>模型库 <select value={id} onChange={e => {select(e.target.value); setFile(null);}}>
-+        <option value="">选择模型</option>{models.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
-+      </select></label>
-+      <label>本地 ONNX <input type="file" accept=".onnx" onChange={e => setFile(e.target.files[0])}/></label>
-+      <select aria-label="动作类型" value={slot} onChange={e => setSlot(e.target.value)}>
-+        <option value="trick">限时动作（R 执行）</option><option value="walk">步态</option><option value="sitstand">坐站</option>
-+      </select>
-+      {slot === "trick" && <label>时长（秒） <input type="number" min="0.2" max="30" step="0.1" value={seconds} onChange={e => setSeconds(e.target.value)}/></label>}
-+      <button disabled={(!file && !id) || (slot === "trick" && !(seconds >= .2 && seconds <= 30))} onClick={load}>加载动作</button>
-+      {policy?.status === "active" && <button onClick={() => gameApi.clearCustomPolicy()}>恢复官方动作</button>}
-+      <output>{error || policy?.error || (busy ? "加载中…" : policy?.status === "active" ? policy.name : "")}</output>
-+    </fieldset>
-+  </details>;
-+}
 diff --git a/app/test/studio-policy.test.js b/app/test/studio-policy.test.js
 new file mode 100644
 index 0000000..acd7f4e

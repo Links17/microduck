@@ -22,7 +22,8 @@ async function run() {
     const page = await browser.newPage();
     await page.goto("http://127.0.0.1:" + server.address().port + "/index.html?boot=1");
     await page.waitForFunction(() => window.rl?.sessions.walk && !window.rl.inputLocked, null, { timeout: 90000 });
-    await page.locator("summary").filter({ hasText: "Local moves" }).click();
+    await page.locator("summary").filter({ hasText: "本地动作" }).click();
+    await page.getByRole("button", { name: "本地文件" }).click();
     await page.locator("input[type=file]").setInputFiles(path.join(root, "policies/roulade.onnx"));
     await page.getByRole("button", { name: "加载动作" }).click();
     await page.waitForFunction(() => window.rl.customPolicy?.slot === "trick");

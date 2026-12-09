@@ -875,7 +875,7 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
             {move || if !local_simulation.get() && !done.get() && facts.get().is_none() {
                 view! {
                     <iframe class="official-simulator" title="Pollen Robotics Microduck Simulator"
-                        src=official_src.get_value()
+                        src=official_src.get_value() lang=move ||locale.get().pick("zh","en")
                         allow="autoplay; fullscreen; gamepad" allowfullscreen=true></iframe>
                 }.into_any()
             } else if done.get() {
