@@ -69,6 +69,7 @@ class Scheduler:
             deadline,
         )
         self.links = {}
+        self.next_snapshot = 0.0
 
     def tick(self, row):
         job, instance = row["id"], row["instance"]
@@ -146,6 +147,23 @@ class Scheduler:
             return
         args = {"instance_uuid": instance}
         if self.p.call("status", args, "GET") != "running":
+            if (
+                row["phase"] in ("provisioning", "starting", "loading_image")
+                and time.monotonic() >= self.next_snapshot
+            ):
+                self.next_snapshot = time.monotonic() + 15
+                usage = self.p.call("snapshot", args, "GET").get("usage_info") or {}
+                progress = usage.get("download_image_progress")
+                phase, message = (
+                    ("loading_image", f"{progress:.1%}")
+                    if isinstance(progress, (float, int)) and 0 <= progress < 1
+                    else ("starting", "")
+                )
+                with closing(self.s.db()) as db, db:
+                    db.execute(
+                        "UPDATE jobs SET phase=?,message=? WHERE id=? AND phase IN ('provisioning','starting','loading_image')",
+                        (phase, message, job),
+                    )
             return
         snap = self.p.call("snapshot", args, "GET")
         self.attach(job, snap)

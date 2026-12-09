@@ -31,7 +31,21 @@ pub struct Job {
     pub phase: String,
     pub iteration: u32,
     pub iterations: u32,
+    #[serde(default)]
+    pub created_ms: u64,
+    #[serde(default)]
+    pub environments: u32,
+    #[serde(default)]
+    pub samples: Vec<Sample>,
     pub resource: String,
     pub message: String,
     pub artifacts: Vec<Artifact>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Sample {
+    pub iteration: u32,
+    pub reward: f64,
+    pub episode_length: Option<f64>,
+    pub eta: Option<String>,
 }

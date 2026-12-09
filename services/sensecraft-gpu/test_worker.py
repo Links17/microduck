@@ -21,6 +21,8 @@ class Provider:
             if isinstance(self.create, Exception):
                 raise self.create
             return self.create
+        if action == "snapshot":
+            return {"usage_info": {"download_image_progress": 0.904}}
         if action == "status":
             return self.status
         if action == "power_off":
@@ -94,3 +96,11 @@ class Lifecycle(unittest.TestCase):
             self.s.update(self.job, retry_at=0)
         self.assertEqual(self.p.calls, ["create"] * 3)
         self.assertEqual(self.s.job(self.job)["phase"], "failed")
+
+    def test_allocated_gpu_reports_its_image_transfer_before_training(self):
+        self.p.create = "pro-test"
+        self.tick()
+        self.p.status = "creating"
+        self.tick()
+        row = self.s.job(self.job)
+        self.assertEqual((row["phase"], row["message"]), ("loading_image", "90.4%"))

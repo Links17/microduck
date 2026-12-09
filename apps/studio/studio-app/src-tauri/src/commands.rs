@@ -798,6 +798,10 @@ pub async fn gpu_jobs() -> Result<Vec<studio_core::cloud::Job>, CommandError> {
     blocking(|| gpu_client()?.jobs()).await
 }
 #[tauri::command]
+pub async fn gpu_job(id: String) -> Result<studio_core::cloud::Job, CommandError> {
+    blocking(move || gpu_client()?.job(&id)).await
+}
+#[tauri::command]
 pub async fn gpu_submit(
     spec: studio_core::cloud::Submission,
 ) -> Result<studio_core::cloud::Job, CommandError> {

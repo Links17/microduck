@@ -112,3 +112,25 @@ class Flow(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 409)
         self.assertEqual(self.s.view(self.s.job(job))["artifacts"], [])
+
+    def test_cloud_metrics_survive_completion_and_match_the_reported_iteration(self):
+        job = self.c.post("/v1/jobs", json=self.spec, headers=self.auth).json()["id"]
+        agent = {"Authorization": "Bearer " + self.s.capability(job)}
+        for reward in [-0.8, 0.1]:
+            self.c.post(
+                f"/agent/{job}/event",
+                json={
+                    "phase": "training",
+                    "iteration": 1,
+                    "reward": reward,
+                    "episode_length": 23,
+                    "eta": "00:00:01",
+                },
+                headers=agent,
+            ).raise_for_status()
+        detail = self.c.get(f"/v1/jobs/{job}", headers=self.auth).json()
+        self.assertEqual(
+            detail["samples"],
+            [{"iteration": 1, "reward": 0.1, "episode_length": 23, "eta": "00:00:01"}],
+        )
+        self.assertGreater(detail["created_ms"], 0)

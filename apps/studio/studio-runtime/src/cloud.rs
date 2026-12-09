@@ -65,6 +65,12 @@ impl Client {
                 .send_string(&body),
         )
     }
+    pub fn job(&self, id: &str) -> Result<Job> {
+        if !valid_job_id(id) {
+            return Err(error("Invalid training job"));
+        }
+        Self::decode(self.request("GET", &format!("jobs/{id}")).call())
+    }
     pub fn cancel(&self, id: &str) -> Result<Job> {
         if !valid_job_id(id) {
             return Err(error("Invalid training job"));
@@ -75,7 +81,7 @@ impl Client {
         if !valid_job_id(id) || !matches!(name, "policy.onnx" | "checkpoint.pt") {
             return Err(error("Invalid training artifact"));
         }
-        let job: Job = Self::decode(self.request("GET", &format!("jobs/{id}")).call())?;
+        let job = self.job(id)?;
         let artifact = job
             .artifacts
             .iter()

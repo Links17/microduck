@@ -33,7 +33,7 @@ On macOS configure `~/Library/Application Support/Microduck Studio/sensecraft-gp
 {"url":"https://your-service.example","token":"<Studio token for the user>"}
 ```
 
-Open Training → SenseCraft GPU, choose the task and single card, then submit. Jobs refresh every four seconds. Cancel an active job here to initiate resource cleanup. Download the checkpoint to the model library or download the verified ONNX and open its simulation. The local/SSH workflow remains available from the training toolbar.
+Open Training → New training → SenseCraft GPU, choose the task and single card, then submit. Managed, SSH and local runs share the task list, search and status filter. The managed detail view shows the last reported iteration, mean reward, mean episode length, ETA and up to 200 reward samples. Jobs refresh every four seconds. Cancel an active job here to initiate resource cleanup. Download the checkpoint to the model library or download the verified ONNX and open its simulation. The same environment chooser opens the local and SSH workflows.
 
 ## Operations
 

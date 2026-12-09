@@ -83,6 +83,7 @@ pub fn run() {
             commands::models_list,
             commands::gpu_catalog,
             commands::gpu_jobs,
+            commands::gpu_job,
             commands::gpu_cancel,
             commands::gpu_submit,
             commands::gpu_import,

@@ -3,6 +3,7 @@
 import ctypes
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -36,14 +37,19 @@ def transfer(route, *args):
     )
 
 
-def report(phase, message="", iteration=0):
+def report(phase, message="", iteration=0, **metrics):
     transfer(
         "event",
         "-H",
         "Content-Type: application/json",
         "--data-binary",
         json.dumps(
-            {"phase": phase, "message": message[-2000:], "iteration": iteration}
+            {
+                "phase": phase,
+                "message": message[-2000:],
+                "iteration": iteration,
+                **metrics,
+            }
         ),
     )
 
@@ -186,12 +192,33 @@ def main():
     logs = Path("logs/rsl_rl/studio")
     last_checkpoint = None
     last_report = 0
+    iteration = 0
+    metrics = {}
     with Path("train.log").open("w") as log:
         for line in proc.stdout:
             log.write(line)
             match = re.search(r"Learning iteration\s+(\d+)", line)
-            if match and time.monotonic() - last_report > 3:
-                report("training", line.strip(), int(match[1]))
+            if match:
+                iteration = int(match[1]) + 1
+                metrics = {}
+            key, _, value = line.strip().partition(":")
+            if key in ("Mean reward", "Mean episode length"):
+                number = float(value.strip())
+                if math.isfinite(number):
+                    metrics["reward" if key == "Mean reward" else "episode_length"] = (
+                        number
+                    )
+            if key == "ETA" and (
+                time.monotonic() - last_report > 3 or iteration == spec["iterations"]
+            ):
+                report(
+                    "training",
+                    "Learning iteration " + str(iteration),
+                    iteration,
+                    eta=value.strip(),
+                    **metrics,
+                )
+                log.flush()
                 last_report = time.monotonic()
                 checkpoints = sorted(
                     logs.glob("*" + job + "/model_*.pt"),

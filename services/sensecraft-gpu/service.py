@@ -31,6 +31,9 @@ class Spec(BaseModel):
 
 class Event(BaseModel):
     phase: str
+    reward: float | None = Field(default=None, allow_inf_nan=False)
+    episode_length: float | None = Field(default=None, allow_inf_nan=False)
+    eta: str | None = Field(default=None, max_length=30)
     iteration: int = Field(default=0, ge=0)
     message: str = Field(default="", max_length=2000)
 
@@ -51,6 +54,8 @@ class Service:
               phase TEXT NOT NULL DEFAULT 'queued', instance TEXT, resource TEXT DEFAULT 'none',
               iteration INTEGER DEFAULT 0, message TEXT DEFAULT '', created REAL NOT NULL,
               attempts INTEGER DEFAULT 0, retry_at REAL DEFAULT 0, UNIQUE(owner,key));
+            CREATE TABLE IF NOT EXISTS samples(job TEXT,iteration INTEGER,reward REAL,episode_length REAL,eta TEXT,
+              PRIMARY KEY(job,iteration));
             CREATE TABLE IF NOT EXISTS artifacts(job TEXT,name TEXT,sha TEXT,size INTEGER,
               PRIMARY KEY(job,name));
             """)
@@ -97,6 +102,7 @@ class Service:
             **spec,
             **{k: row[k] for k in ("id", "phase", "resource", "iteration", "message")},
             "artifacts": artifacts,
+            "created_ms": round(1000 * row["created"]),
         }
 
     def agent(self, job, auth):
@@ -160,7 +166,18 @@ def create_app(s):
 
     @app.get("/v1/jobs/{job}")
     def inspect(job: str, authorization: str = Header()):
-        return s.view(owned(job, authorization))
+        detail = s.view(owned(job, authorization))
+        with closing(s.db()) as db:
+            detail["samples"] = [
+                dict(r)
+                for r in reversed(
+                    db.execute(
+                        "SELECT iteration,reward,episode_length,eta FROM samples WHERE job=? ORDER BY iteration DESC LIMIT 200",
+                        (job,),
+                    ).fetchall()
+                )
+            ]
+        return detail
 
     @app.post("/v1/jobs/{job}/cancel")
     def cancel(job: str, authorization: str = Header()):
@@ -218,6 +235,17 @@ def create_app(s):
             ).rowcount
             if not changed:
                 raise HTTPException(409)
+            if event.reward is not None:
+                db.execute(
+                    "INSERT OR REPLACE INTO samples VALUES(?,?,?,?,?)",
+                    (
+                        job,
+                        event.iteration,
+                        event.reward,
+                        event.episode_length,
+                        event.eta,
+                    ),
+                )
         return {"ok": True}
 
     @app.put("/agent/{job}/{name}")
