@@ -1,3 +1,4 @@
+pub mod cloud;
 pub mod disk;
 pub mod install;
 pub mod library;

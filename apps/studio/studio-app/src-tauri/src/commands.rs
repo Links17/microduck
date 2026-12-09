@@ -783,3 +783,38 @@ pub async fn robot_wifi(
 ) -> Result<studio_robot::wifi::Report, CommandError> {
     Ok(studio_robot::wifi::run(name, action, ssid, password, pin, setup).await?)
 }
+
+fn gpu_client() -> studio_core::Result<studio_runtime::cloud::Client> {
+    studio_runtime::cloud::Client::from_file(
+        &crate::workspace::data_dir().join("sensecraft-gpu.json"),
+    )
+}
+#[tauri::command]
+pub async fn gpu_catalog() -> Result<studio_core::cloud::Catalog, CommandError> {
+    blocking(|| gpu_client()?.catalog()).await
+}
+#[tauri::command]
+pub async fn gpu_jobs() -> Result<Vec<studio_core::cloud::Job>, CommandError> {
+    blocking(|| gpu_client()?.jobs()).await
+}
+#[tauri::command]
+pub async fn gpu_submit(
+    spec: studio_core::cloud::Submission,
+) -> Result<studio_core::cloud::Job, CommandError> {
+    blocking(move || gpu_client()?.submit(&spec)).await
+}
+#[tauri::command]
+pub async fn gpu_cancel(id: String) -> Result<studio_core::cloud::Job, CommandError> {
+    blocking(move || gpu_client()?.cancel(&id)).await
+}
+#[tauri::command]
+pub async fn gpu_import(id: String, name: String) -> Result<ModelRecord, CommandError> {
+    blocking(move || {
+        gpu_client()?.import(
+            &id,
+            &name,
+            &studio_runtime::Library::new(crate::workspace::models_dir()),
+        )
+    })
+    .await
+}

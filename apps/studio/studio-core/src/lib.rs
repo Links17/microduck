@@ -1,3 +1,4 @@
+pub mod cloud;
 pub mod domain;
 pub mod error;
 pub mod i18n;

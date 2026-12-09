@@ -237,7 +237,7 @@ pub fn App() -> impl IntoView {
                                     <SimulatePanel locale=locale set_panel=set_panel />
                                 }.into_any(),
                                 Panel::Train => view! {
-                                    <TrainPanel locale=locale />
+                                    <TrainPanel set_panel=set_panel locale=locale />
                                 }.into_any(),
                                 Panel::Models => view! {
                                     <ModelsPanel locale=locale set_panel=set_panel />

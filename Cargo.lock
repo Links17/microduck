@@ -7685,6 +7685,7 @@ dependencies = [
  "tempfile",
  "tracing",
  "ureq",
+ "url",
 ]
 
 [[package]]

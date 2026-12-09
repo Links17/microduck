@@ -20,6 +20,8 @@ mod deploy;
 #[cfg(target_arch = "wasm32")]
 mod deployment;
 #[cfg(target_arch = "wasm32")]
+mod gpu;
+#[cfg(target_arch = "wasm32")]
 mod models;
 #[cfg(target_arch = "wasm32")]
 mod panel;

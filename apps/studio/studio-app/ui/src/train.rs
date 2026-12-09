@@ -178,7 +178,8 @@ fn checkpoints_view(
 }
 
 #[component]
-pub fn TrainPanel(locale: ReadSignal<Locale>) -> impl IntoView {
+pub fn TrainPanel(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> impl IntoView {
+    let cloud = RwSignal::new(false);
     let copy = Memo::new(move |_| catalog(locale.get()).train);
     let (dialog, set_dialog) = signal(None::<TrainDialog>);
     let (query, set_query) = signal(String::new());
@@ -514,10 +515,11 @@ pub fn TrainPanel(locale: ReadSignal<Locale>) -> impl IntoView {
     };
     view! {
         <section class="panel models-panel training-panel">
-            <div class="model-toolbar"><h1>{move || sheet.get().name}</h1>
+            <div class="model-toolbar"><h1>{move || sheet.get().name}</h1><button class="secondary" aria-pressed=move||cloud.get() on:click=move |_|cloud.update(|v|*v = !*v)>"SenseCraft GPU"</button>
               <button class="primary" on:click=move |_|{set_error.set(None);set_resume_run.set(String::new());set_resume_checkpoint.set(String::new());set_library_path.set(None);set_dialog.set(Some(TrainDialog::Cloud));}><span aria-hidden="true">"＋"</span>{move || locale.get().pick("新建训练","New training")}</button>
             </div>
-            <div class="model-columns">
+            <Show when=move||cloud.get()><crate::gpu::GpuPanel locale=locale set_panel=set_panel /></Show>
+            <div class="model-columns" style:display=move||if cloud.get(){"none"}else{""}>
               <aside class="card model-sidebar train-sidebar">
                <strong>{move || locale.get().pick("训练任务","Training tasks")}</strong>
                <label class="field model-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>

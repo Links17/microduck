@@ -232,6 +232,8 @@ simulation command. Custom scenes are `.xml` and are passed as `--scene`.
 
 ## Training
 
+SenseCraft GPU jobs are owned by the server across desktop disconnects. The desktop reads its catalog, submits a single-card job and verifies artifacts before importing them through the model library. Its ONNX handoff opens the existing simulator. [Service configuration and lifecycle](../../services/sensecraft-gpu/README.md).
+
 The studio runs the project's training command and reads its task registry with
 `list-envs`. It uses the installed virtual environment's entry points when
 available and otherwise invokes them through `uv run`. The registry parser
