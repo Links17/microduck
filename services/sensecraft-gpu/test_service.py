@@ -36,6 +36,43 @@ class Flow(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_resume_pins_verified_compatible_parent(self):
+        def post(spec, auth):
+            return self.c.post("/v1/jobs", json=spec, headers=auth)
+
+        parent = post(self.spec, self.auth).json()["id"]
+        child = {**self.spec, "key": "child-run", "parent_job": parent}
+        self.assertEqual(post(child, self.auth).status_code, 409)
+        agent = {"Authorization": "Bearer " + self.s.capability(parent)}
+        data = b"verified checkpoint"
+        sha = hashlib.sha256(data).hexdigest()
+        self.c.put(
+            f"/agent/{parent}/checkpoint.pt",
+            content=data,
+            headers={**agent, "X-SHA256": sha},
+        ).raise_for_status()
+        self.s.update(parent, phase="cancelled")
+        self.assertEqual(
+            post(child, {"Authorization": "Bearer " + "b" * 40}).status_code, 404
+        )
+        self.s.image = "different"
+        self.assertEqual(post(child, self.auth).status_code, 409)
+        self.s.image = "accepted-base"
+        row = post(child, self.auth).json()
+        self.assertEqual(row["checkpoint_sha"], sha)
+        auth = {"Authorization": "Bearer " + self.s.capability(row["id"])}
+        self.assertEqual(
+            self.c.get(f"/agent/{row['id']}/parent-checkpoint", headers=auth).content,
+            data,
+        )
+        self.assertEqual(post(child, self.auth).json()["id"], row["id"])
+        self.assertEqual(
+            post(
+                {k: v for k, v in child.items() if k != "parent_job"}, self.auth
+            ).status_code,
+            409,
+        )
+
     def test_startup_timing_uses_gpu_events_and_survives_callback_retry(self):
         job = self.c.post("/v1/jobs", json=self.spec, headers=self.auth).json()["id"]
         route = "/agent/" + job + "/event"

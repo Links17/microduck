@@ -14,9 +14,10 @@ from pathlib import Path
 
 import anyio
 from fastapi import FastAPI, Header, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
+import demonstrations
 from plans import require_plan
 from plans import routes as plan_routes
 
@@ -25,6 +26,8 @@ TERMINAL = ("completed", "failed", "cancelled")
 
 
 class Spec(BaseModel):
+    demonstration: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    parent_job: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     plan_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     key: str = Field(min_length=8, max_length=100)
     task: str
@@ -49,7 +52,12 @@ class Service:
     def __init__(self, root, bundle, tasks, gpus, tokens, secret, image):
         self.image = image
         self.root, self.bundle = Path(root), Path(bundle)
-        self.tasks, self.gpus, self.tokens, self.secret = tasks, gpus, tokens, secret
+        self.tasks, self.gpus, self.tokens, self.secret = (
+            [*tasks, *demonstrations.TASKS],
+            gpus,
+            tokens,
+            secret,
+        )
         self.root.mkdir(parents=True, exist_ok=True)
         with self.bundle.open("rb") as f:
             self.digest = hashlib.file_digest(f, "sha256").hexdigest()
@@ -66,6 +74,7 @@ class Service:
               PRIMARY KEY(owner,gpu,image));
             CREATE TABLE IF NOT EXISTS startup(job TEXT PRIMARY KEY,trainer_started_ms INTEGER,
               first_iteration_ms INTEGER,first_iteration_seconds REAL);
+            CREATE TABLE IF NOT EXISTS demonstrations(owner TEXT, id TEXT, task TEXT, data BLOB, PRIMARY KEY(owner,id));
             CREATE TABLE IF NOT EXISTS plans(id TEXT PRIMARY KEY,owner TEXT NOT NULL,goal TEXT NOT NULL,task TEXT,bundle TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS plans_owner ON plans(owner);
             CREATE TABLE IF NOT EXISTS samples(job TEXT,iteration INTEGER,reward REAL,episode_length REAL,eta TEXT,
@@ -128,9 +137,32 @@ class Service:
         return row
 
 
+def pinned_checkpoint(db, owner, parent, spec):
+    row = db.execute(
+        "SELECT spec,phase FROM jobs WHERE owner=? AND id=?", (owner, parent)
+    ).fetchone()
+    if not row:
+        raise HTTPException(404, "Parent run not found")
+    source = json.loads(row["spec"])
+    if row["phase"] not in TERMINAL or any(
+        source.get(k) != spec.get(k) for k in ("task", "bundle", "image", "trainer")
+    ):
+        raise HTTPException(
+            409,
+            "Checkpoint requires a finished run with the same task, bundle, trainer and image",
+        )
+    artifact = db.execute(
+        "SELECT sha FROM artifacts WHERE job=? AND name='checkpoint.pt'", (parent,)
+    ).fetchone()
+    if not artifact:
+        raise HTTPException(409, "Parent run has no verified checkpoint")
+    return artifact["sha"]
+
+
 def create_app(s):
     app = FastAPI(title="SenseCraft GPU")
     app.include_router(plan_routes(s))
+    app.include_router(demonstrations.routes(s))
 
     def owned(job, auth):
         owner = s.user(auth)
@@ -148,9 +180,7 @@ def create_app(s):
     def submit(spec: Spec, authorization: str = Header()):
         owner = s.user(authorization)
         submitted = spec.model_dump(exclude={"key"}, exclude_none=True)
-        data = json.dumps(
-            {**submitted, "bundle": s.digest, "image": s.image}, sort_keys=True
-        )
+        data = {**submitted, "bundle": s.digest, "image": s.image}
         with closing(s.db()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             existing = db.execute(
@@ -159,18 +189,50 @@ def create_app(s):
             if not existing:
                 if spec.task not in s.tasks or spec.gpu not in s.gpus:
                     raise HTTPException(422, "Unknown task or GPU")
+                if spec.task in demonstrations.TASKS:
+                    if not spec.demonstration or spec.environments != 1:
+                        raise HTTPException(
+                            422,
+                            "Imitation training requires recorded episodes and one learner",
+                        )
+                    row = db.execute(
+                        "SELECT task FROM demonstrations WHERE owner=? AND id=?",
+                        (owner, spec.demonstration),
+                    ).fetchone()
+                    if not row:
+                        raise HTTPException(404, "Demonstration not found")
+                    if row["task"] != demonstrations.TASKS[spec.task]:
+                        raise HTTPException(409, "Incompatible demonstration task")
+                    data["trainer"] = "behavior-cloning-v1"
+                elif spec.demonstration:
+                    raise HTTPException(
+                        422, "This task cannot learn from a demonstration"
+                    )
+                if spec.parent_job:
+                    data["checkpoint_sha"] = pinned_checkpoint(
+                        db, owner, spec.parent_job, data
+                    )
                 if spec.plan_id:
                     require_plan(db, owner, spec.plan_id, spec.task, s.digest)
             db.execute(
                 "INSERT OR IGNORE INTO jobs(id,owner,key,spec,created) VALUES(?,?,?,?,?)",
-                (uuid.uuid4().hex, owner, spec.key, data, time.time()),
+                (
+                    uuid.uuid4().hex,
+                    owner,
+                    spec.key,
+                    json.dumps(data, sort_keys=True),
+                    time.time(),
+                ),
             )
             row = db.execute(
                 "SELECT * FROM jobs WHERE owner=? AND key=?", (owner, spec.key)
             ).fetchone()
             stored = json.loads(row["spec"])
-            if stored.get("plan_id") != spec.plan_id or any(
-                stored.get(key) != value for key, value in submitted.items()
+            if (
+                stored.get("demonstration") != spec.demonstration
+                or stored.get("parent_job") != spec.parent_job
+                or stored.get("plan_id") != spec.plan_id
+                or any(stored.get(key) != value for key, value in submitted.items())
             ):
                 raise HTTPException(
                     409, "Submission key already used with different parameters"
@@ -235,6 +297,26 @@ def create_app(s):
     @app.get("/agent/{job}/spec")
     def spec(job: str, authorization: str = Header()):
         return json.loads(s.agent(job, authorization)["spec"])
+
+    @app.get("/agent/{job}/demonstration")
+    def demonstration(job: str, authorization: str = Header()):
+        row = s.agent(job, authorization)
+        ident = json.loads(row["spec"]).get("demonstration")
+        with closing(s.db()) as db:
+            result = db.execute(
+                "SELECT data FROM demonstrations WHERE owner=? AND id=?",
+                (row["owner"], ident),
+            ).fetchone()
+        if not result:
+            raise HTTPException(404)
+        return Response(result["data"], media_type="application/json")
+
+    @app.get("/agent/{job}/parent-checkpoint")
+    def parent_checkpoint(job: str, authorization: str = Header()):
+        spec = json.loads(s.agent(job, authorization)["spec"])
+        if not spec.get("parent_job"):
+            raise HTTPException(404)
+        return FileResponse(s.root / spec["parent_job"] / spec["checkpoint_sha"])
 
     @app.get("/agent/{job}/bundle")
     def bundle(job: str, authorization: str = Header()):

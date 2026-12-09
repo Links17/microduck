@@ -17,6 +17,10 @@ class Goal(BaseModel):
 # Match whole instructions. Unmodelled constraints must survive as unsupported goals.
 BEHAVIORS = (
     (
+        "Studio-RollStandWalk-Alpha-v1",
+        r"(?:翻滚(?:一次)?(?:后|然后|再)(?:自己)?(?:站起来|站稳|起身)[,，、 ]*(?:然后|再|接着)?(?:向前|往前)?走(?:一|1)米|roll(?: forward)?[, ]+(?:then )?stand up[, ]+(?:and |then )?walk(?: forward)? (?:one|1) met(?:er|re))",
+    ),
+    (
         "Mjlab-Roulade-Flat-MicroDuck",
         r"(?:翻滚(?:一次)?|向前翻滚|前滚翻|打个滚|roll|roll forward|(?:do a )?forward roll)",
     ),

@@ -39,11 +39,12 @@ class TeachingPlans(unittest.TestCase):
             ("do a forward roll", self.roll),
             ("坐下再站起来", self.sit),
             ("walk forward", self.walk),
+            ("翻滚后站起来走一米", "Studio-RollStandWalk-Alpha-v1"),
         ]:
             self.assertEqual(self.post("plans/resolve", goal=goal).json()["task"], task)
         for goal in [
             "动一下",
-            "翻滚后站起来走一米",
+            "翻滚后站起来走三米",
             "不要翻滚",
             "walk exactly 3 metres",
         ]:

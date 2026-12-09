@@ -267,6 +267,11 @@ class Scheduler:
         )
         # The dedicated instance has one job at a time. Reclaim older managed workspaces after reboot.
         script += 'for d in /root/scgpu/*; do [[ "$d" != "$PWD" && ${d##*/} =~ ^[a-f0-9]{32}$ && -f "$d/runner.py" && -d "$d/started" && ! -L "$d" ]] && rm -rf -- "$d"; done\n'
+        script += (
+            "cat > imitation.py <<'SCGPU_IMITATION'\n"
+            + Path(__file__).with_name("imitation.py").read_text()
+            + "\nSCGPU_IMITATION\n"
+        )
         script += "cat > runner.py <<'SCGPU_PY'\n" + RUNNER + "\nSCGPU_PY\n"
         script += "if test -r /etc/network_turbo; then source /etc/network_turbo >/dev/null 2>&1 || true; fi\nexport NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost\n"
         script += (

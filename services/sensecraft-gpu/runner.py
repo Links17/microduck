@@ -97,6 +97,7 @@ def prepare(cmd, stage):
 
 
 def main():
+    imitation_script = Path.cwd() / "imitation.py"
     spec = json.loads(transfer("spec"))
     report("preparing", "Preparing verified training bundle")
     archive = Path("project.tar.gz")
@@ -161,6 +162,12 @@ def main():
         ],
         "Installing locked dependencies and checking CUDA",
     )
+    if spec.get("trainer") == "behavior-cloning-v1":
+        os.environ["IMITATION_SPEC"] = json.dumps(spec)
+        prepare(
+            uv + ["python", str(imitation_script)], "Starting the imitation learner"
+        )
+        return
     job = BASE.rsplit("/", 1)[-1]
     cmd = uv + [
         "train",
@@ -180,6 +187,22 @@ def main():
         "--agent.logger",
         "tensorboard",
     ]
+    if spec.get("parent_job"):
+        checkpoint = Path("logs/rsl_rl/studio/parent/model.pt")
+        checkpoint.parent.mkdir(parents=True, exist_ok=True)
+        transfer("parent-checkpoint", "-o", str(checkpoint))
+        if digest(checkpoint) != spec["checkpoint_sha"]:
+            raise RuntimeError("Parent checkpoint checksum mismatch")
+        cmd.extend(
+            [
+                "--agent.resume",
+                "True",
+                "--agent.load-run",
+                "parent",
+                "--agent.load-checkpoint",
+                "model.pt",
+            ]
+        )
     report("preparing", "CUDA verified; launching training")
     proc = subprocess.Popen(
         cmd,
@@ -191,6 +214,7 @@ def main():
     )
     logs = Path("logs/rsl_rl/studio")
     last_checkpoint = None
+    first_index = None
     last_report = 0
     iteration = 0
     metrics = {}
@@ -201,7 +225,10 @@ def main():
                 report("training", "GPU trainer started")
             match = re.search(r"Learning iteration\s+(\d+)", line)
             if match:
-                iteration = int(match[1]) + 1
+                index = int(match[1])
+                if first_index is None:
+                    first_index = index
+                iteration = index - first_index + 1
                 metrics = {}
             key, _, value = line.strip().partition(":")
             if key in ("Mean reward", "Mean episode length"):
