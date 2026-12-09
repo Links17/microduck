@@ -1,0 +1,45 @@
+# SenseCraft GPU pilot
+
+A Studio service for single-GPU AutoDL Pro jobs. The API owns job history and artifacts; a single worker reconciles instance allocation and cleanup. Both processes and the persistent volume live on the server. Studio may disconnect after submission. The first deployment uses a mounted filesystem and SQLite; back up the whole volume, including model objects.
+
+## Prepare a release
+
+From a trusted Microduck RL checkout, run `git archive --format=tar.gz HEAD > /path/to/sensecraft-gpu/bundle.tar.gz`. Include the project at archive root with its uv.lock, assets, scripts/export.py and registered tasks. The service pins the digest on submit. Keep the mounted bundle immutable until outstanding jobs finish. A prepared CUDA training image with Python, curl, bash, sshd and uv reduces paid startup time. The public-image bootstrap also looks for AutoDL's Miniconda and installs uv if necessary.
+
+Create a private .env on the server (mode 0600). Replace the placeholders with independent credentials and the selected specs. Each Studio token identifies one owner.
+
+```dotenv
+AUTODL_API_TOKEN=<provider developer token>
+AUTODL_IMAGE_UUID=<tested Pro image UUID>
+STUDIO_TOKENS={"alice":"<random token of at least 32 characters>"}
+AGENT_SECRET=<separate high entropy signing secret>
+GPU_SPECS=v-32g-p
+TRAINING_TASKS=Mjlab-Velocity-Flat-MicroDuck
+TRAINING_BUNDLE=/bundle.tar.gz
+DATA_DIR=/data
+PORT=7823
+CUDA_MIN=128
+MAX_JOB_SECONDS=3600
+WHEEL_MIRROR=https://mirrors.aliyun.com/pypi/packages/
+```
+
+The optional HTTPS wheel mirror transports the locked wheel files with their original hashes. Leave it empty to use the package hosts in the lockfile.
+
+Run `docker compose up --build -d`. Terminate HTTPS at a reverse proxy in front of 127.0.0.1:7823. The worker and API share loopback so an SSH reverse tunnel can provide a job-scoped callback from inside each instance. Limit proxy upload size according to the artifact limit. Scope provider credentials to this service. The GPU receives only its own callback capability. A mounted filesystem is sufficient for this single-server release; horizontal worker scaling requires a distributed lease and shared object store.
+
+On macOS configure `~/Library/Application Support/Microduck Studio/sensecraft-gpu.json` with mode 0600 and the following keys:
+
+```json
+{"url":"https://your-service.example","token":"<Studio token for the user>"}
+```
+
+Open Training → SenseCraft GPU, choose the task and single card, then submit. Jobs refresh every four seconds. Cancel an active job here to initiate resource cleanup. Download the checkpoint to the model library or download the verified ONNX and open its simulation. The local/SSH workflow remains available from the training toolbar.
+
+## Operations
+
+- GPU choices come from the server allowlist of documented AutoDL Pro spec IDs. The Pro API documents the spec table and instance lifecycle. It does not expose a live inventory endpoint. The worker confirms capacity on creation and retries an explicit stock rejection up to three times. See the [AutoDL Pro API](https://www.autodl.com/docs/instance_pro_api/).
+- The API returns an idempotent job ID before allocation. A create timeout is reconciled by exact per-job instance name. If no match appears, inspect the provider account before retrying; a second paid instance must never be created speculatively.
+- The worker processes one allocation at a time. `MAX_JOB_SECONDS` is a wall-clock cap, not a monetary limit. Resources are powered off and released after terminal jobs. Monitor any terminal job whose resource is still allocated/stopping and any long-lived confirming allocation. Provider-side spend alerts remain necessary if the entire control server goes offline.
+- A failed ONNX export leaves its checkpoint downloadable. The service stores the latest uploaded intermediate and final checkpoint by name and serves immutable bytes by digest. No physical deployment runs.
+- API routes: GET /v1/catalog, POST and GET /v1/jobs, GET /v1/jobs/{id}, POST /v1/jobs/{id}/cancel, GET /v1/jobs/{id}/{checkpoint.pt|policy.onnx}. All require a user Bearer token.
+- Run `python -m unittest test_service test_worker` in an environment with requirements.txt installed.
