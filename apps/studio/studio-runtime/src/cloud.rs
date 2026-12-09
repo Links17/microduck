@@ -4,7 +4,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 use std::{io::Read, path::Path, time::Duration};
 use studio_core::{
     Error, ErrorCode, Result,
-    cloud::{Artifact, Catalog, Job, Submission},
+    cloud::{Artifact, Catalog, Job, Submission, TeachingPlan},
 };
 
 #[derive(Deserialize)]
@@ -49,6 +49,24 @@ impl Client {
     ) -> Result<T> {
         let reply = reply.map_err(|e| error(e.to_string()))?;
         serde_json::from_reader(reply.into_reader()).map_err(|e| error(e.to_string()))
+    }
+
+    pub fn plans(&self) -> Result<Vec<TeachingPlan>> {
+        Self::decode(self.request("GET", "plans").call())
+    }
+    pub fn resolve_plan(&self, goal: &str) -> Result<TeachingPlan> {
+        self.plan_request("plans/resolve", goal)
+    }
+    pub fn save_plan(&self, goal: &str) -> Result<TeachingPlan> {
+        self.plan_request("plans", goal)
+    }
+    fn plan_request(&self, endpoint: &str, goal: &str) -> Result<TeachingPlan> {
+        let body = serde_json::json!({"goal":goal}).to_string();
+        Self::decode(
+            self.request("POST", endpoint)
+                .set("Content-Type", "application/json")
+                .send_string(&body),
+        )
     }
 
     pub fn catalog(&self) -> Result<Catalog> {

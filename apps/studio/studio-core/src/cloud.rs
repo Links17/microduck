@@ -9,6 +9,8 @@ pub struct Catalog {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Submission {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_id: Option<String>,
     pub key: String,
     pub task: String,
     pub gpu: String,
@@ -48,4 +50,12 @@ pub struct Sample {
     pub reward: f64,
     pub episode_length: Option<f64>,
     pub eta: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct TeachingPlan {
+    pub id: String,
+    pub goal: String,
+    pub task: Option<String>,
+    pub bundle: String,
 }

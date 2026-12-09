@@ -794,6 +794,20 @@ pub async fn gpu_catalog() -> Result<studio_core::cloud::Catalog, CommandError> 
     blocking(|| gpu_client()?.catalog()).await
 }
 #[tauri::command]
+pub async fn gpu_plans() -> Result<Vec<studio_core::cloud::TeachingPlan>, CommandError> {
+    blocking(|| gpu_client()?.plans()).await
+}
+#[tauri::command]
+pub async fn gpu_resolve_plan(
+    goal: String,
+) -> Result<studio_core::cloud::TeachingPlan, CommandError> {
+    blocking(move || gpu_client()?.resolve_plan(&goal)).await
+}
+#[tauri::command]
+pub async fn gpu_save_plan(goal: String) -> Result<studio_core::cloud::TeachingPlan, CommandError> {
+    blocking(move || gpu_client()?.save_plan(&goal)).await
+}
+#[tauri::command]
 pub async fn gpu_jobs() -> Result<Vec<studio_core::cloud::Job>, CommandError> {
     blocking(|| gpu_client()?.jobs()).await
 }

@@ -17,11 +17,15 @@ from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
+from plans import require_plan
+from plans import routes as plan_routes
+
 FILES = ("checkpoint.pt", "policy.onnx")
 TERMINAL = ("completed", "failed", "cancelled")
 
 
 class Spec(BaseModel):
+    plan_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     key: str = Field(min_length=8, max_length=100)
     task: str
     gpu: str
@@ -62,6 +66,8 @@ class Service:
               PRIMARY KEY(owner,gpu,image));
             CREATE TABLE IF NOT EXISTS startup(job TEXT PRIMARY KEY,trainer_started_ms INTEGER,
               first_iteration_ms INTEGER,first_iteration_seconds REAL);
+            CREATE TABLE IF NOT EXISTS plans(id TEXT PRIMARY KEY,owner TEXT NOT NULL,goal TEXT NOT NULL,task TEXT,bundle TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS plans_owner ON plans(owner);
             CREATE TABLE IF NOT EXISTS samples(job TEXT,iteration INTEGER,reward REAL,episode_length REAL,eta TEXT,
               PRIMARY KEY(job,iteration));
             CREATE TABLE IF NOT EXISTS artifacts(job TEXT,name TEXT,sha TEXT,size INTEGER,
@@ -124,6 +130,7 @@ class Service:
 
 def create_app(s):
     app = FastAPI(title="SenseCraft GPU")
+    app.include_router(plan_routes(s))
 
     def owned(job, auth):
         owner = s.user(auth)
@@ -140,13 +147,20 @@ def create_app(s):
     @app.post("/v1/jobs")
     def submit(spec: Spec, authorization: str = Header()):
         owner = s.user(authorization)
-        if spec.task not in s.tasks or spec.gpu not in s.gpus:
-            raise HTTPException(422, "Unknown task or GPU")
-        submitted = spec.model_dump(exclude={"key"})
+        submitted = spec.model_dump(exclude={"key"}, exclude_none=True)
         data = json.dumps(
             {**submitted, "bundle": s.digest, "image": s.image}, sort_keys=True
         )
         with closing(s.db()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute(
+                "SELECT 1 FROM jobs WHERE owner=? AND key=?", (owner, spec.key)
+            ).fetchone()
+            if not existing:
+                if spec.task not in s.tasks or spec.gpu not in s.gpus:
+                    raise HTTPException(422, "Unknown task or GPU")
+                if spec.plan_id:
+                    require_plan(db, owner, spec.plan_id, spec.task, s.digest)
             db.execute(
                 "INSERT OR IGNORE INTO jobs(id,owner,key,spec,created) VALUES(?,?,?,?,?)",
                 (uuid.uuid4().hex, owner, spec.key, data, time.time()),
@@ -155,7 +169,9 @@ def create_app(s):
                 "SELECT * FROM jobs WHERE owner=? AND key=?", (owner, spec.key)
             ).fetchone()
             stored = json.loads(row["spec"])
-            if any(stored.get(key) != value for key, value in submitted.items()):
+            if stored.get("plan_id") != spec.plan_id or any(
+                stored.get(key) != value for key, value in submitted.items()
+            ):
                 raise HTTPException(
                     409, "Submission key already used with different parameters"
                 )
