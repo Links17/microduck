@@ -313,11 +313,13 @@ pub enum TrainingTarget {
     Ssh { host: String, root: String },
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct TrainingResume {
-    pub run: String,
-    pub checkpoint: String,
+#[serde(untagged)]
+pub enum TrainingResume {
+    Run { run: String, checkpoint: String },
+    File { path: String },
+    Upload { local_file: String },
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -337,6 +339,7 @@ pub struct TrainingRequest {
 pub enum TrainingPhase {
     #[default]
     Running,
+    Completed,
     Stopped,
     Failed,
     Interrupted,
@@ -415,6 +418,18 @@ struct TrainingStartArgs {
 #[derive(Serialize)]
 struct TrainingJobArgs {
     id: String,
+}
+
+#[derive(Serialize)]
+pub struct CloudConnection {
+    pub address: String,
+    pub port: u16,
+    pub user: String,
+    pub password: String,
+    pub remember: bool,
+}
+pub async fn training_connect(request: CloudConnection) -> Result<String, UiError> {
+    invoke("training_connect", request).await
 }
 
 pub async fn training_tasks(target: TrainingTarget) -> Result<Vec<String>, UiError> {
@@ -522,6 +537,8 @@ pub struct ModelContract {
 pub struct ModelRecord {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub slot: Option<studio_core::domain::ModelSlot>,
     pub file: String,
     pub kind: ModelKind,
     pub bytes: u64,
@@ -540,6 +557,8 @@ pub struct ExportRequest {
     pub target: TrainingTarget,
     pub task: String,
     pub checkpoint: String,
+    pub wandb_run_path: Option<String>,
+    pub save_path: Option<String>,
     #[serde(default)]
     pub motion_file: Option<String>,
 }
@@ -571,6 +590,8 @@ struct ModelsListArgs {
 #[derive(Serialize)]
 struct ModelPathArgs {
     path: String,
+    name: Option<String>,
+    slot: Option<studio_core::domain::ModelSlot>,
 }
 
 #[derive(Serialize)]
@@ -625,8 +646,63 @@ pub async fn training_import_checkpoint(
     invoke("training_import_checkpoint", Args { id, iteration }).await
 }
 
-pub async fn model_import(path: String) -> Result<ModelRecord, UiError> {
-    invoke("model_import", ModelPathArgs { path }).await
+#[derive(Serialize)]
+struct ProjectArgs {
+    project: String,
+}
+pub async fn model_checkpoint_candidates(project: String) -> Result<Vec<String>, UiError> {
+    invoke("model_checkpoint_candidates", ProjectArgs { project }).await
+}
+pub async fn export_runtime_folder() -> Result<String, UiError> {
+    invoke_no_args("export_runtime_folder").await
+}
+
+pub async fn export_runtime_progress() -> Result<Option<u8>, UiError> {
+    invoke_no_args("export_runtime_progress").await
+}
+pub async fn export_runtime_pause() -> Result<(), UiError> {
+    invoke_no_args("export_runtime_pause").await
+}
+pub async fn export_runtime_install(location: String) -> Result<Option<String>, UiError> {
+    #[derive(Serialize)]
+    struct Args {
+        location: String,
+    }
+    invoke("export_runtime_install", Args { location }).await
+}
+
+pub async fn model_project_tasks(project: String) -> Result<Vec<String>, UiError> {
+    invoke("model_project_tasks", ProjectArgs { project }).await
+}
+
+pub async fn model_choose_file(
+    kind: studio_core::domain::ModelFileChoice,
+) -> Result<Option<String>, UiError> {
+    #[derive(Serialize)]
+    struct Args {
+        kind: studio_core::domain::ModelFileChoice,
+    }
+    invoke("model_choose_file", Args { kind }).await
+}
+
+pub async fn model_import(
+    path: String,
+    name: Option<String>,
+    slot: Option<studio_core::domain::ModelSlot>,
+) -> Result<ModelRecord, UiError> {
+    invoke("model_import", ModelPathArgs { path, name, slot }).await
+}
+
+pub async fn model_set_slot(
+    id: String,
+    slot: studio_core::domain::ModelSlot,
+) -> Result<ModelRecord, UiError> {
+    #[derive(Serialize)]
+    struct Args {
+        id: String,
+        slot: studio_core::domain::ModelSlot,
+    }
+    invoke("model_set_slot", Args { id, slot }).await
 }
 
 pub async fn model_rename(id: String, name: String) -> Result<ModelRecord, UiError> {
@@ -728,4 +804,79 @@ where
     F: FnMut(FramePayload) + 'static,
 {
     crate::tauri::listen("sim-frame", on_frame).await
+}
+
+#[derive(Clone, Deserialize)]
+pub struct DeviceModel {
+    pub id: String,
+    pub path: String,
+    pub sha256: String,
+}
+#[derive(Serialize)]
+struct DeviceAddress {
+    host: String,
+    port: u16,
+}
+pub async fn deployment_inspect(host: String, port: u16) -> Result<Vec<DeviceModel>, UiError> {
+    invoke("deployment_inspect", DeviceAddress { host, port }).await
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DeviceApply {
+    host: String,
+    port: u16,
+    slot: studio_core::domain::ModelSlot,
+    model_id: Option<String>,
+}
+pub async fn deployment_apply(
+    host: String,
+    port: u16,
+    slot: studio_core::domain::ModelSlot,
+    model_id: Option<String>,
+) -> Result<DeviceModel, UiError> {
+    invoke(
+        "deployment_apply",
+        DeviceApply {
+            host,
+            port,
+            slot,
+            model_id,
+        },
+    )
+    .await
+}
+#[derive(Clone, Deserialize)]
+pub struct NearbyRobot {
+    pub name: String,
+    pub address: Option<String>,
+    pub needs_wifi: bool,
+}
+#[derive(Clone, Deserialize)]
+pub struct ScanReport {
+    pub devices: usize,
+    pub unnamed: usize,
+    pub robots: Vec<NearbyRobot>,
+}
+pub async fn nearby_robots() -> Result<ScanReport, UiError> {
+    invoke_no_args("nearby_robots").await
+}
+#[derive(Clone, Default, Deserialize)]
+pub struct WifiReport {
+    #[serde(default)]
+    pub networks: Vec<String>,
+    pub state: Option<String>,
+    pub ip4: Option<String>,
+    pub ssid: Option<String>,
+}
+#[derive(Serialize)]
+pub struct WifiArgs {
+    pub name: String,
+    pub action: &'static str,
+    pub ssid: String,
+    pub password: String,
+    pub pin: String,
+    pub setup: String,
+}
+pub async fn robot_wifi(args: WifiArgs) -> Result<WifiReport, UiError> {
+    invoke("robot_wifi", args).await
 }

@@ -43,6 +43,9 @@ pub fn run() {
         .manage(RecorderState::new())
         .manage(TrainingState::new())
         .manage(ModelState::new())
+        .manage(std::sync::Arc::new(
+            studio_runtime::export_runtime::Download::default(),
+        ))
         .manage(ProfileState::new())
         .manage(ViewerState::new())
         .invoke_handler(tauri::generate_handler![
@@ -69,6 +72,7 @@ pub fn run() {
             commands::inspect_model,
             commands::start_recording,
             commands::stop_recording,
+            commands::training_connect,
             commands::training_tasks,
             commands::training_start,
             commands::training_stop,
@@ -77,11 +81,34 @@ pub fn run() {
             commands::training_history,
             commands::training_job,
             commands::models_list,
+            commands::gpu_catalog,
+            commands::gpu_plans,
+            commands::gpu_resolve_plan,
+            commands::gpu_save_plan,
+            commands::gpu_jobs,
+            commands::gpu_job,
+            commands::gpu_cancel,
+            commands::gpu_submit,
+            commands::gpu_save_demonstration,
+            commands::gpu_import,
+            commands::simulation_model_bytes,
+            commands::model_choose_file,
+            commands::model_checkpoint_candidates,
+            commands::export_runtime_folder,
+            commands::export_runtime_install,
+            commands::export_runtime_progress,
+            commands::export_runtime_pause,
+            commands::model_project_tasks,
             commands::model_import,
             commands::training_import_checkpoint,
             commands::model_rename,
+            commands::model_set_slot,
             commands::model_delete,
             commands::model_path,
+            commands::deployment_inspect,
+            commands::nearby_robots,
+            commands::robot_wifi,
+            commands::deployment_apply,
             commands::models_resolve,
             commands::model_export,
             commands::model_publish,

@@ -1,9 +1,8 @@
 //! The local model library: imported checkpoints and ONNX policies, with the
 //! facts the Models and Deploy panels need to be honest about them.
 //!
-//! Every file is copied into one directory and recorded once. Identity is the
-//! SHA256, so importing the same file twice returns the same model, and the
-//! hash shown in the UI is the hash of the bytes on disk. An ONNX import runs
+//! Manual imports register the resolved source path. Managed training transfers
+//! and exports retain content-addressed copies. An ONNX import runs
 //! `studio_core::model`'s static gate before the library accepts it; a `.pt`
 //! checkpoint cannot be checked that way in Rust, and is recorded as a
 //! checkpoint whose contract is unknown until it is exported.
@@ -29,7 +28,7 @@ use crate::supervisor::LaunchSpec;
 use crate::training::{TrainingTarget, identifier, quote};
 
 /// The gate already refuses anything larger; the library keeps the same cap.
-const MAX_MODEL_BYTES: u64 = 64 * 1024 * 1024;
+pub(crate) const MAX_MODEL_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -64,8 +63,12 @@ pub struct ModelRecord {
     /// The first 16 hex digits of the SHA256.
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub slot: Option<studio_core::domain::ModelSlot>,
     /// The stored file name inside the library directory.
     pub file: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linked_path: Option<PathBuf>,
     pub kind: ModelKind,
     pub bytes: u64,
     pub sha256: String,
@@ -86,6 +89,10 @@ pub struct ExportRequest {
     pub task: String,
     /// The checkpoint path as the target machine sees it.
     pub checkpoint: String,
+    #[serde(default)]
+    pub wandb_run_path: Option<String>,
+    #[serde(default)]
+    pub save_path: Option<PathBuf>,
     /// A motion `.npz` for tracking tasks, as the target machine sees it.
     #[serde(default)]
     pub motion_file: Option<String>,
@@ -134,7 +141,22 @@ impl Library {
 
     /// The absolute path of a record's stored file.
     pub fn path(&self, record: &ModelRecord) -> PathBuf {
-        self.root.join(&record.file)
+        record
+            .linked_path
+            .clone()
+            .unwrap_or_else(|| self.root.join(&record.file))
+    }
+
+    fn write_lock(&self) -> Result<std::fs::File> {
+        std::fs::create_dir_all(&self.root).map_err(|e| state_error(e.to_string()))?;
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.root.join(".models.lock"))
+            .map_err(|e| state_error(e.to_string()))?;
+        fs2::FileExt::lock_exclusive(&file).map_err(|e| state_error(e.to_string()))?;
+        Ok(file)
     }
 
     /// Copy a file into the library after running the ONNX gate. Importing the
@@ -150,34 +172,12 @@ impl Library {
         source: Option<String>,
         task: Option<String>,
     ) -> Result<ModelRecord> {
-        let (kind, extension) = kind_of(path)?;
-        let metadata = std::fs::metadata(path).map_err(|error| invalid(path, error))?;
-        if !metadata.is_file() {
-            return Err(invalid(path, "not a file"));
-        }
-        if kind == ModelKind::Onnx && metadata.len() > MAX_MODEL_BYTES {
-            return Err(Error::with_code(
-                ErrorCode::ModelInvalid,
-                format!(
-                    "{} is {} bytes; the policy gate reads at most {MAX_MODEL_BYTES}",
-                    path.display(),
-                    metadata.len()
-                ),
-            ));
-        }
-        let contract = match kind {
-            ModelKind::Onnx => Some(contract_of(path)?),
-            ModelKind::Checkpoint => None,
-        };
+        let (kind, extension, bytes, contract) = inspect_file(path)?;
         let sha256 = sha256_file(path)?;
         let id = sha256[..16].to_owned();
-        if let Ok(mut existing) = self.get(&id) {
-            if existing.kind == ModelKind::Checkpoint && existing.task.is_none() && task.is_some() {
-                existing.task = task;
-                existing.source = existing.source.or(source);
-                self.persist(&existing)?;
-            }
-            return Ok(existing);
+        let _lock = self.write_lock()?;
+        if let Ok(existing) = self.get(&id) {
+            return self.attach_training_task(existing, source, task);
         }
         std::fs::create_dir_all(&self.root).map_err(|error| {
             state_error(format!(
@@ -196,9 +196,11 @@ impl Library {
         let record = ModelRecord {
             id,
             name: display_name(path),
+            slot: None,
             file,
             kind,
-            bytes: metadata.len(),
+            linked_path: None,
+            bytes,
             sha256,
             imported_at: now(),
             origin,
@@ -215,6 +217,23 @@ impl Library {
         Ok(record)
     }
 
+    fn attach_training_task(
+        &self,
+        mut record: ModelRecord,
+        source: Option<String>,
+        task: Option<String>,
+    ) -> Result<ModelRecord> {
+        let managed = studio_core::cloud::origin_job(source.as_deref()).is_some();
+        if (record.kind == ModelKind::Checkpoint || managed)
+            && record.task.is_none()
+            && task.is_some()
+        {
+            record.task = task;
+            record.source = record.source.or(source);
+            self.persist(&record)?;
+        }
+        Ok(record)
+    }
     pub fn get(&self, id: &str) -> Result<ModelRecord> {
         valid_id(id)?;
         read_record(&self.record_path(id))
@@ -249,6 +268,70 @@ impl Library {
         Ok(records)
     }
 
+    pub fn import_named(
+        &self,
+        path: &Path,
+        name: Option<&str>,
+        slot: Option<studio_core::domain::ModelSlot>,
+    ) -> Result<ModelRecord> {
+        let name = name.map(str::trim).filter(|s| !s.is_empty());
+        if name.is_some_and(|s| s.chars().count() > 120) {
+            return Err(request_error("a model name is at most 120 characters"));
+        }
+        let path = path.canonicalize().map_err(|e| invalid(path, e))?;
+        let (kind, _, bytes, contract) = inspect_file(&path)?;
+        let file = path
+            .file_name()
+            .and_then(|f| f.to_str())
+            .ok_or_else(|| request_error("invalid filename"))?
+            .to_owned();
+        let digest = Sha256::digest(path.as_os_str().as_encoded_bytes());
+        let record = ModelRecord {
+            id: digest[..8]
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect(),
+            name: name.unwrap_or(&file).to_owned(),
+            slot,
+            file,
+            linked_path: Some(path.clone()),
+            kind,
+            bytes,
+            sha256: sha256_file(&path)?,
+            imported_at: now(),
+            origin: ModelOrigin::Imported,
+            source: Some(path.to_string_lossy().into_owned()),
+            task: None,
+            published: None,
+            contract,
+        };
+        std::fs::create_dir_all(&self.root).map_err(|e| state_error(e.to_string()))?;
+        let staged =
+            tempfile::NamedTempFile::new_in(&self.root).map_err(|e| state_error(e.to_string()))?;
+        serde_json::to_writer_pretty(staged.as_file(), &record)
+            .map_err(|e| state_error(e.to_string()))?;
+        staged
+            .persist_noclobber(self.record_path(&record.id))
+            .map_err(|e| {
+                if e.error.kind() == std::io::ErrorKind::AlreadyExists {
+                    request_error(
+                        "this resolved path is already registered; the existing record was kept",
+                    )
+                } else {
+                    state_error(e.to_string())
+                }
+            })?;
+        Ok(record)
+    }
+
+    pub fn set_slot(&self, id: &str, slot: studio_core::domain::ModelSlot) -> Result<ModelRecord> {
+        let _lock = self.write_lock()?;
+        let mut record = self.get(id)?;
+        record.slot = Some(slot);
+        self.persist(&record)?;
+        Ok(record)
+    }
+
     pub fn rename(&self, id: &str, name: &str) -> Result<ModelRecord> {
         let name = name.trim();
         if name.is_empty() || name.chars().count() > 120 {
@@ -256,6 +339,7 @@ impl Library {
                 "a model name is required and is at most 120 characters",
             ));
         }
+        let _lock = self.write_lock()?;
         let mut record = self.get(id)?;
         record.name = name.to_owned();
         self.persist(&record)?;
@@ -263,9 +347,17 @@ impl Library {
     }
 
     pub fn delete(&self, id: &str) -> Result<()> {
+        let _lock = self.write_lock()?;
         let record = self.get(id)?;
-        let _ = std::fs::remove_file(self.path(&record));
-        let _ = std::fs::remove_file(self.record_path(id));
+        if record.linked_path.is_none() {
+            let stored = studio_core::util::path::safe_join(&self.root, Path::new(&record.file))?;
+            match std::fs::remove_file(stored) {
+                Ok(()) => (),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                Err(e) => return Err(state_error(e.to_string())),
+            }
+        }
+        std::fs::remove_file(self.record_path(id)).map_err(|e| state_error(e.to_string()))?;
         Ok(())
     }
 
@@ -273,23 +365,54 @@ impl Library {
     /// then import the ONNX it produced.
     pub fn export(&self, request: &ExportRequest) -> Result<ModelRecord> {
         identifier("task", &request.task)?;
-        if request.checkpoint.trim().is_empty() {
-            return Err(request_error("a checkpoint path is required"));
+        let input = ExportInput::parse(&request.checkpoint, request.wandb_run_path.as_deref())?;
+        let temporary = tempfile::Builder::new()
+            .prefix("studio-export-")
+            .tempdir()
+            .map_err(|e| state_error(e.to_string()))?;
+        let remote_name = format!(
+            "{}.onnx",
+            temporary
+                .path()
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+        );
+        let filename = request
+            .save_path
+            .as_deref()
+            .and_then(Path::file_name)
+            .map(|n| n.to_owned())
+            .unwrap_or_else(|| {
+                std::ffi::OsString::from(format!(
+                    "{}.onnx",
+                    Path::new(input.value())
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("policy")
+                ))
+            });
+        let local = temporary.path().join(filename);
+        if let Some(destination) = &request.save_path {
+            if !(destination.is_absolute()
+                && destination
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("onnx")))
+            {
+                return Err(request_error("choose an absolute .onnx output path"));
+            }
+            if destination.exists() {
+                return Err(request_error("the ONNX save location already exists"));
+            }
         }
-        let stamp = unix_millis();
-        let name = format!("studio-export-{stamp}.onnx");
-        let local = std::env::temp_dir().join(format!(
-            "microduck-studio-{}-{stamp}.onnx",
-            std::process::id()
-        ));
         let output = match &request.target {
             TrainingTarget::Local { .. } => local.to_string_lossy().into_owned(),
-            TrainingTarget::Ssh { root, .. } => format!("{root}/.studio-export/{name}"),
+            TrainingTarget::Ssh { root, .. } => format!("{root}/.studio-export/{remote_name}"),
         };
-        let spec = export_command(
+        let spec = export_input_command(
             &request.target,
             &request.task,
-            &request.checkpoint,
+            input,
             &output,
             request.motion_file.as_deref(),
         )?;
@@ -297,14 +420,29 @@ impl Library {
         if let TrainingTarget::Ssh { host, .. } = &request.target {
             fetch_remote(host, &output, &local)?;
         }
+        let pending_save = if let Some(destination) = &request.save_path {
+            let parent = destination
+                .parent()
+                .ok_or_else(|| request_error("missing output directory"))?;
+            let staged =
+                tempfile::NamedTempFile::new_in(parent).map_err(|e| state_error(e.to_string()))?;
+            std::fs::copy(&local, staged.path()).map_err(|e| state_error(e.to_string()))?;
+            Some((staged, destination))
+        } else {
+            None
+        };
         let record = self.import_as(
             &local,
             ModelOrigin::Exported,
-            Some(format!("export:{}", request.checkpoint)),
+            Some(format!("export:{}", input.value())),
             Some(request.task.clone()),
-        );
-        let _ = std::fs::remove_file(&local);
-        record
+        )?;
+        if let Some((staged, destination)) = pending_save {
+            staged
+                .persist_noclobber(destination)
+                .map_err(|e| state_error(format!("saving {}: {e}", destination.display())))?;
+        }
+        Ok(record)
     }
 
     /// Publish a model to the Hub with `uv run publish`, and remember the URL.
@@ -336,7 +474,8 @@ impl Library {
             .map(str::trim)
             .map(str::to_owned)
             .unwrap_or_else(|| format!("https://huggingface.co/{repo}"));
-        let mut record = record;
+        let _lock = self.write_lock()?;
+        let mut record = self.get(&request.id)?;
         record.published = Some(published.clone());
         self.persist(&record)?;
         info!(repo = %repo, url = %published, "model published");
@@ -368,8 +507,61 @@ pub fn export_command(
     output: &str,
     motion_file: Option<&str>,
 ) -> Result<LaunchSpec> {
+    export_input_command(
+        target,
+        task,
+        ExportInput::parse(checkpoint, None)?,
+        output,
+        motion_file,
+    )
+}
+
+#[derive(Clone, Copy)]
+enum ExportInput<'a> {
+    File(&'a str),
+    Wandb(&'a str),
+}
+impl<'a> ExportInput<'a> {
+    fn parse(path: &'a str, run: Option<&'a str>) -> Result<Self> {
+        match (path.trim(), run.map(str::trim).filter(|r| !r.is_empty())) {
+            ("", Some(run))
+                if run.split('/').count() == 3
+                    && run.split('/').all(|s| {
+                        !s.is_empty()
+                            && s.bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+                    }) =>
+            {
+                Ok(Self::Wandb(run))
+            }
+            (path, None) if !path.is_empty() => Ok(Self::File(path)),
+            _ => Err(request_error(
+                "choose a checkpoint file or one W&B entity/project/run",
+            )),
+        }
+    }
+    fn flag(self) -> &'static str {
+        match self {
+            Self::File(_) => "--checkpoint-file",
+            Self::Wandb(_) => "--wandb-run-path",
+        }
+    }
+    fn value(self) -> &'a str {
+        match self {
+            Self::File(v) | Self::Wandb(v) => v,
+        }
+    }
+}
+
+fn export_input_command(
+    target: &TrainingTarget,
+    task: &str,
+    input: ExportInput<'_>,
+    output: &str,
+    motion_file: Option<&str>,
+) -> Result<LaunchSpec> {
     identifier("task", task)?;
-    if checkpoint.trim().is_empty() || output.trim().is_empty() {
+    if output.trim().is_empty() {
         return Err(request_error(
             "a checkpoint and an output path are required",
         ));
@@ -380,8 +572,8 @@ pub fn export_command(
                 "run".to_owned(),
                 "scripts/export.py".to_owned(),
                 task.to_owned(),
-                "--checkpoint-file".to_owned(),
-                checkpoint.to_owned(),
+                input.flag().to_owned(),
+                input.value().to_owned(),
                 "--onnx-file".to_owned(),
                 output.to_owned(),
             ]
@@ -390,14 +582,24 @@ pub fn export_command(
                 args.push("--motion-file".to_owned());
                 args.push(motion_file.to_owned());
             }
+            let interpreter = Path::new(root).join(if cfg!(windows) {
+                ".venv/Scripts/python.exe"
+            } else {
+                ".venv/bin/python"
+            });
+            if uv == "uv" && interpreter.is_file() {
+                args.remove(0); // Invoke the installed project interpreter directly.
+                args.extend(["--num-envs".into(), "1".into()]);
+                return Ok(LaunchSpec::new(interpreter).args(args).cwd(root));
+            }
             Ok(LaunchSpec::new(uv.clone()).args(args).cwd(root))
         }
         TrainingTarget::Ssh { host, root } => {
             let mut tokens = vec![
                 "scripts/export.py",
                 task,
-                "--checkpoint-file",
-                checkpoint,
+                input.flag(),
+                input.value(),
                 "--onnx-file",
                 output,
             ];
@@ -416,12 +618,7 @@ pub fn export_command(
                     .join(" "),
             );
             Ok(LaunchSpec::new("ssh")
-                .arg("-o")
-                .arg("BatchMode=yes")
-                .arg("-o")
-                .arg("ConnectTimeout=15")
-                .arg(host)
-                .arg("--")
+                .args(crate::training_ssh::args(host))
                 .arg(remote))
         }
     }
@@ -470,6 +667,29 @@ fn matches(record: &ModelRecord, needle: &str) -> bool {
             .is_some_and(|url| url.to_lowercase().contains(needle))
 }
 
+fn inspect_file(path: &Path) -> Result<(ModelKind, &'static str, u64, Option<ModelContract>)> {
+    let (kind, extension) = kind_of(path)?;
+    let metadata = std::fs::metadata(path).map_err(|error| invalid(path, error))?;
+    if !metadata.is_file() {
+        return Err(invalid(path, "not a file"));
+    }
+    if kind == ModelKind::Onnx && metadata.len() > MAX_MODEL_BYTES {
+        return Err(Error::with_code(
+            ErrorCode::ModelInvalid,
+            format!(
+                "{} is {} bytes; the policy gate reads at most {MAX_MODEL_BYTES}",
+                path.display(),
+                metadata.len()
+            ),
+        ));
+    }
+    let contract = match kind {
+        ModelKind::Onnx => Some(contract_of(path)?),
+        ModelKind::Checkpoint => None,
+    };
+    Ok((kind, extension, metadata.len(), contract))
+}
+
 fn kind_of(path: &Path) -> Result<(ModelKind, &'static str)> {
     let extension = path
         .extension()
@@ -509,6 +729,35 @@ fn display_name(path: &Path) -> String {
         .filter(|value| !value.is_empty())
         .unwrap_or("model")
         .to_owned()
+}
+
+pub fn download_official_policy(
+    slot: studio_core::domain::ModelSlot,
+) -> Result<(tempfile::TempDir, PathBuf)> {
+    let file = [
+        "velocity.onnx",
+        "stand.onnx",
+        "sitstand.onnx",
+        "ground_pick.onnx",
+        "ball_kick_left.onnx",
+        "ball_kick_right.onnx",
+    ][slot.index()];
+    let url = format!("https://wonderrl.hiwonder.com.cn/download/WonderDuck/{file}");
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join(file);
+    let response = ureq::get(&url)
+        .timeout(std::time::Duration::from_secs(60))
+        .call()
+        .map_err(|e| {
+            Error::with_code(ErrorCode::RuntimeInstall, format!("官方模型下载失败：{e}"))
+        })?;
+    let mut output = std::fs::File::create(&path)?;
+    let limit = 64 * 1024 * 1024;
+    let size = std::io::copy(&mut response.into_reader().take(limit + 1), &mut output)?;
+    if size > limit {
+        return Err(invalid(&path, "official policy exceeds 64 MiB"));
+    }
+    Ok((directory, path))
 }
 
 pub fn sha256_file(path: &Path) -> Result<String> {
@@ -608,7 +857,7 @@ fn tail_of(text: &str) -> String {
 /// Read a remote file with `ssh cat`, quoting the path for the remote shell.
 fn fetch_remote(host: &str, remote: &str, local: &Path) -> Result<()> {
     let output = Command::new("ssh")
-        .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", host, "--"])
+        .args(crate::training_ssh::args(host))
         .arg(format!("cat {}", quote(remote)))
         .output()
         .map_err(|error| {
@@ -702,6 +951,28 @@ mod tests {
     }
 
     #[test]
+    fn cloud_delivery_enriches_a_previously_imported_policy() {
+        let (_directory, library) = library();
+        let file = fixture("feedforward.onnx");
+        let previous = library.import(&file).unwrap();
+        let job = "SenseCraft GPU 0123456789abcdef0123456789abcdef";
+        let fetched = library
+            .import_as(
+                &file,
+                ModelOrigin::Fetched,
+                Some(job.into()),
+                Some("Studio-RollStandWalk-Alpha-v1".into()),
+            )
+            .unwrap();
+        assert_eq!(fetched.id, previous.id);
+        assert_eq!(
+            fetched.task.as_deref(),
+            Some("Studio-RollStandWalk-Alpha-v1")
+        );
+        assert_eq!(fetched.source.as_deref(), Some(job));
+    }
+
+    #[test]
     fn a_training_import_attaches_a_missing_task_to_an_existing_checkpoint() {
         let (directory, library) = library();
         let checkpoint = directory.path().join("model_3.pt");
@@ -770,6 +1041,46 @@ mod tests {
         library.delete(&record.id).unwrap();
         assert!(library.list().unwrap().is_empty());
         assert!(!library.path(&record).exists());
+    }
+
+    #[test]
+    fn registering_paths_keeps_equal_files_separate_and_never_removes_the_source() {
+        let (dir, library) = library();
+        let a = dir.path().join("a.pt");
+        let b = dir.path().join("b.pt");
+        std::fs::write(&a, b"weights").unwrap();
+        std::fs::copy(&a, &b).unwrap();
+        let first = library.import_named(&a, None, None).unwrap();
+        assert!(library.import_named(&a, Some("overwrite"), None).is_err());
+        assert_eq!(library.get(&first.id).unwrap().name, "a.pt");
+        let second = library.import_named(&b, None, None).unwrap();
+        assert_ne!(first.id, second.id);
+        assert_eq!(library.path(&first), a.canonicalize().unwrap());
+        library.delete(&first.id).unwrap();
+        assert_eq!(std::fs::read(a).unwrap(), b"weights");
+        assert_eq!(library.list().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn import_records_the_selected_slot_and_name_and_reads_legacy_models() {
+        use studio_core::domain::ModelSlot;
+        let (_dir, library) = library();
+        let record = library
+            .import_named(
+                &fixture("feedforward.onnx"),
+                Some("  Kick  "),
+                Some(ModelSlot::KickRight),
+            )
+            .unwrap();
+        let stored = library.get(&record.id).unwrap();
+        assert_eq!(stored.name, "Kick");
+        assert_eq!(stored.slot, Some(ModelSlot::KickRight));
+        let path = library.record_path(&record.id);
+        let mut old: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        old.as_object_mut().unwrap().remove("slot");
+        std::fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
+        assert_eq!(library.get(&record.id).unwrap().slot, None);
     }
 
     #[test]
@@ -908,17 +1219,27 @@ cp "{source}" "$out"
         )
         .unwrap();
         std::fs::set_permissions(&uv, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let record = library
-            .export(&ExportRequest {
-                target: TrainingTarget::Local {
-                    uv: uv.to_string_lossy().into_owned(),
-                    root: directory.path().to_string_lossy().into_owned(),
-                },
-                task: "Mjlab-Velocity-Flat-MicroDuck".to_owned(),
-                checkpoint: "/repo/model_300.pt".to_owned(),
-                motion_file: None,
-            })
-            .unwrap();
+        let request = ExportRequest {
+            target: TrainingTarget::Local {
+                uv: uv.to_string_lossy().into_owned(),
+                root: directory.path().to_string_lossy().into_owned(),
+            },
+            task: "Mjlab-Velocity-Flat-MicroDuck".to_owned(),
+            checkpoint: "/repo/model_300.pt".to_owned(),
+            wandb_run_path: None,
+            save_path: Some(directory.path().join("saved.onnx")),
+            motion_file: None,
+        };
+        // A registration failure after export must leave the chosen path retryable.
+        std::fs::write(library.root(), b"blocked").unwrap();
+        assert!(library.export(&request).is_err());
+        assert!(!request.save_path.as_ref().unwrap().exists());
+        std::fs::remove_file(library.root()).unwrap();
+        let record = library.export(&request).unwrap();
+        assert_eq!(
+            std::fs::read(directory.path().join("saved.onnx")).unwrap(),
+            std::fs::read(source).unwrap()
+        );
         assert_eq!(record.origin, ModelOrigin::Exported);
         assert_eq!(
             record.task.as_deref(),
@@ -926,6 +1247,44 @@ cp "{source}" "$out"
         );
         assert!(record.source.unwrap().starts_with("export:"));
         assert_eq!(record.contract.unwrap().observation, 61);
+    }
+
+    #[test]
+    fn wandb_export_uses_a_run_in_an_empty_library() {
+        let (_dir, library) = library();
+        let request: ExportRequest = serde_json::from_value(serde_json::json!({
+            "target":{"kind":"local","uv":"/missing-uv","root":"/tmp"},
+            "task":"walk","checkpoint":"","wandbRunPath":"team/project/id"
+        }))
+        .unwrap();
+        assert_eq!(
+            library.export(&request).unwrap_err().code(),
+            ErrorCode::ModelExport
+        );
+    }
+
+    #[test]
+    #[ignore = "needs STUDIO_EXPORT_PROJECT, STUDIO_EXPORT_CHECKPOINT, STUDIO_EXPORT_TASK and STUDIO_EXPORT_OUTPUT"]
+    fn a_real_training_checkpoint_exports_from_the_stored_copy() {
+        let (_dir, library) = library();
+        let checkpoint = PathBuf::from(std::env::var_os("STUDIO_EXPORT_CHECKPOINT").unwrap());
+        let stored = library.import(&checkpoint).unwrap();
+        let output = PathBuf::from(std::env::var_os("STUDIO_EXPORT_OUTPUT").unwrap());
+        let record = library
+            .export(&ExportRequest {
+                target: TrainingTarget::Local {
+                    uv: "uv".into(),
+                    root: std::env::var("STUDIO_EXPORT_PROJECT").unwrap(),
+                },
+                task: std::env::var("STUDIO_EXPORT_TASK").unwrap(),
+                checkpoint: library.path(&stored).to_string_lossy().into_owned(),
+                save_path: Some(output.clone()),
+                wandb_run_path: None,
+                motion_file: None,
+            })
+            .unwrap();
+        assert_eq!(record.kind, ModelKind::Onnx);
+        assert_eq!(sha256_file(&output).unwrap(), record.sha256);
     }
 
     #[cfg(unix)]

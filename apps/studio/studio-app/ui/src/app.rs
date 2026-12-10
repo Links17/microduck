@@ -11,7 +11,7 @@ use studio_core::Locale;
 use crate::api::{self, RobotStateView, SessionFacts};
 use crate::connect::ConnectPanel;
 use crate::copy::catalog;
-use crate::deploy::DeployPanel;
+use crate::deployment::DeploymentPanel;
 use crate::models::ModelsPanel;
 use crate::panel::Panel;
 use crate::product::ProductSelect;
@@ -19,7 +19,7 @@ use crate::simulate::SimulatePanel;
 use crate::theme::Theme;
 use crate::train::TrainPanel;
 
-fn panel_icon(panel: Panel) -> impl IntoView {
+pub(crate) fn panel_icon(panel: Panel) -> impl IntoView {
     match panel {
         Panel::Train => view! {
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -57,6 +57,9 @@ fn panel_icon(panel: Panel) -> impl IntoView {
 #[component]
 pub fn App() -> impl IntoView {
     let (entered, set_entered) = signal(false);
+    let handoff = RwSignal::new(None::<api::ModelRecord>);
+    provide_context(handoff);
+    provide_context(crate::teach::OpenTeaching(RwSignal::new(false)));
     let (panel, set_panel) = signal(Panel::Simulate);
     let (connect_open, set_connect_open) = signal(false);
     let (locale, set_locale) = signal(Locale::default());
@@ -112,7 +115,7 @@ pub fn App() -> impl IntoView {
     };
 
     view! {
-        <div class="studio" class:dark=move || theme.get() == Theme::Dark>
+        <div class="studio" lang=move || locale.get().pick("zh-CN", "en") class:dark=move || theme.get() == Theme::Dark>
             {move || if !entered.get() {
                 view! {
                     <ProductSelect
@@ -124,7 +127,6 @@ pub fn App() -> impl IntoView {
                     />
                 }.into_any()
             } else {
-                let text = catalog(locale.get());
                 view! {
                     <div class="frame">
                         <aside class="rail">
@@ -132,7 +134,7 @@ pub fn App() -> impl IntoView {
                                 <button
                                     type="button"
                                     class="rail-back"
-                                    aria-label=text.products.back
+                                    aria-label=move || catalog(locale.get()).products.back
                                     on:click=move |_| set_entered.set(false)
                                 >
                                     <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -140,14 +142,7 @@ pub fn App() -> impl IntoView {
                                         <path d="m11 18-6-6 6-6" />
                                     </svg>
                                 </button>
-                                <span class="rail-mark" aria-hidden="true">
-                                    <svg viewBox="0 0 24 24">
-                                        <circle class="rail-mark-head" cx="13" cy="10" r="6.4" />
-                                        <path class="rail-mark-beak" d="M19 9.4 23 11l-4 1.6Z" />
-                                        <circle class="rail-mark-eye" cx="15.2" cy="8.6" r="1.1" />
-                                        <path class="rail-mark-tail" d="M5 12.5 1.8 10l1.6 5Z" />
-                                    </svg>
-                                </span>
+                                <span class="rail-mark" aria-hidden="true"><img src="microduck-art/sticker.webp" alt="" /></span>
                                 <span class="rail-name">{move || catalog(locale.get()).product}</span>
                             </div>
 
@@ -160,37 +155,7 @@ pub fn App() -> impl IntoView {
                                 }
                                 on:click=move |_| set_entered.set(false)
                             >
-                                <span class="rail-product-art" aria-hidden="true">
-                                    <svg viewBox="0 0 120 120">
-                                        <defs>
-                                            <linearGradient id="rail-body" x1="0" y1="0" x2="0" y2="1">
-                                                <stop offset="0" stop-color="#FFC21A" />
-                                                <stop offset="1" stop-color="#E9A700" />
-                                            </linearGradient>
-                                            <linearGradient id="rail-scene" x1="0" y1="0" x2="1" y2="1">
-                                                <stop offset="0" stop-color="#262834" />
-                                                <stop offset="1" stop-color="#0D0E12" />
-                                            </linearGradient>
-                                        </defs>
-                                        <rect width="120" height="120" fill="url(#rail-scene)" />
-                                        <path d="M0 96 120 48v72H0Z" fill="#1A1C25" opacity=".8" />
-                                        <ellipse cx="60" cy="101" rx="26" ry="5" fill="#08090C" opacity=".7" />
-                                        <rect x="40" y="84" width="9" height="18" rx="4.5" fill="#E9A700" />
-                                        <rect x="71" y="84" width="9" height="18" rx="4.5" fill="#E9A700" />
-                                        <rect x="36" y="98" width="17" height="7" rx="3.5" fill="#F7A21E" />
-                                        <rect x="67" y="98" width="17" height="7" rx="3.5" fill="#F7A21E" />
-                                        <rect x="42" y="63" width="36" height="27" rx="10" fill="url(#rail-body)" />
-                                        <rect x="46" y="76" width="28" height="14" rx="7" fill="#2B2D33" />
-                                        <circle cx="52" cy="82" r="4.5" fill="#17181C" />
-                                        <circle cx="68" cy="82" r="4.5" fill="#17181C" />
-                                        <rect x="53" y="54" width="14" height="13" rx="4" fill="#23252B" />
-                                        <path d="M40 34c0-11 9-20 20-20s20 9 20 20v10c0 7-5 12-12 12H52c-7 0-12-5-12-12Z" fill="url(#rail-body)" />
-                                        <rect x="47" y="32" width="26" height="19" rx="6" fill="#15161A" />
-                                        <circle cx="60" cy="41" r="5.5" fill="#2C2E35" stroke="#0C0D10" stroke-width="2" />
-                                        <circle cx="60" cy="40" r="1.6" fill="#B9BEC7" />
-                                        <rect x="56" y="14" width="8" height="6" rx="3" fill="#2B2D33" />
-                                    </svg>
-                                </span>
+                                <span class="rail-product-art" aria-hidden="true"><img src="microduck-art/walk.png" alt="" /></span>
                                 <span class="rail-product-name">
                                     {move || catalog(locale.get()).products.name}
                                 </span>
@@ -272,13 +237,13 @@ pub fn App() -> impl IntoView {
                                     <SimulatePanel locale=locale set_panel=set_panel />
                                 }.into_any(),
                                 Panel::Train => view! {
-                                    <TrainPanel locale=locale />
+                                    <TrainPanel set_panel=set_panel locale=locale />
                                 }.into_any(),
                                 Panel::Models => view! {
-                                    <ModelsPanel locale=locale />
+                                    <ModelsPanel locale=locale set_panel=set_panel />
                                 }.into_any(),
                                 Panel::Deploy => view! {
-                                    <DeployPanel session=session locale=locale />
+                                    <DeploymentPanel session=session locale=locale set_panel=set_panel open_connect=set_connect_open />
                                 }.into_any(),
                             }}
                         </main>

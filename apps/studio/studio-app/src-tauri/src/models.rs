@@ -51,7 +51,17 @@ impl ModelState {
     /// Import a file the user picked. The path must be absolute: the shell's
     /// working directory is not the user's, and a relative path would name a
     /// file they did not choose.
+    #[cfg(test)]
     pub fn import(&self, path: &str) -> Result<ModelRecord> {
+        self.import_named(path, None, None)
+    }
+
+    pub fn import_named(
+        &self,
+        path: &str,
+        name: Option<&str>,
+        slot: Option<studio_core::domain::ModelSlot>,
+    ) -> Result<ModelRecord> {
         let path = path.trim();
         if path.is_empty() {
             return Err(request_error("a model path is required"));
@@ -60,16 +70,24 @@ impl ModelState {
         if !path.is_absolute() {
             return Err(request_error("a model path must be absolute"));
         }
-        self.library.import(&path)
+        self.library.import_named(&path, name, slot)
     }
 
-    pub fn import_checkpoint(&self, path: &std::path::Path, task: String) -> Result<ModelRecord> {
+    pub fn import_checkpoint(
+        &self,
+        checkpoint: &studio_runtime::training::TrainingCheckpoint,
+        task: String,
+    ) -> Result<ModelRecord> {
         self.library.import_as(
-            path,
+            &checkpoint.path,
             studio_runtime::ModelOrigin::Imported,
-            Some(path.to_string_lossy().into_owned()),
+            Some(checkpoint.source.clone()),
             Some(task),
         )
+    }
+
+    pub fn set_slot(&self, id: &str, slot: studio_core::domain::ModelSlot) -> Result<ModelRecord> {
+        self.library.set_slot(id, slot)
     }
 
     pub fn rename(&self, id: &str, name: &str) -> Result<ModelRecord> {
@@ -135,6 +153,26 @@ mod tests {
                 ErrorCode::WorkspaceRequest
             );
         }
+    }
+
+    #[test]
+    fn a_registered_checkpoint_resolves_after_restart_and_survives_removal() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("walk.pt");
+        std::fs::write(&file, b"checkpoint fixture").unwrap();
+        let root = directory.path().join("models");
+        let state = ModelState::with_root(root.clone());
+        let record = state.import(&file.to_string_lossy()).unwrap();
+        assert_eq!(record.name, "walk.pt");
+        assert!(state.import(&file.to_string_lossy()).is_err());
+        let reopened = ModelState::with_root(root);
+        assert_eq!(reopened.list(None).unwrap().len(), 1);
+        let resolved = reopened.resolve(&record.id).unwrap();
+        assert_eq!(resolved.kind, ModelKind::Checkpoint);
+        assert_eq!(PathBuf::from(resolved.path), file.canonicalize().unwrap());
+        reopened.delete(&record.id).unwrap();
+        assert!(reopened.list(None).unwrap().is_empty());
+        assert_eq!(std::fs::read(file).unwrap(), b"checkpoint fixture");
     }
 
     #[test]

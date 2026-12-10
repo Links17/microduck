@@ -1,0 +1,31 @@
+x-common: &common
+  STUDIO_TOKENS: ${STUDIO_TOKENS:?}
+  AGENT_SECRET: ${AGENT_SECRET:?}
+  TRAINING_TASKS: ${TRAINING_TASKS:?}
+  GPU_SPECS: ${GPU_SPECS:?}
+  TRAINING_BUNDLE: /bundle.tar.gz
+  DATA_DIR: /data
+  AUTODL_IMAGE_UUID: ${AUTODL_IMAGE_UUID:?}
+
+services:
+  api:
+    build: .
+    environment: *common
+    restart: unless-stopped
+    ports: ["127.0.0.1:7823:7823"]
+    volumes: ["training:/data", "${TRAINING_BUNDLE_HOST:-./bundle.tar.gz}:/bundle.tar.gz:ro"]
+  worker:
+    build: .
+    environment:
+      <<: *common
+      AUTODL_API_TOKEN: ${AUTODL_API_TOKEN:?}
+      MAX_JOB_SECONDS: ${MAX_JOB_SECONDS:-3600}
+      CUDA_MIN: ${CUDA_MIN:-128}
+      WHEEL_MIRROR: ${WHEEL_MIRROR:-}
+    restart: unless-stopped
+    network_mode: "service:api"
+    depends_on: [api]
+    command: ["python", "worker.py"]
+    volumes: ["training:/data", "${TRAINING_BUNDLE_HOST:-./bundle.tar.gz}:/bundle.tar.gz:ro"]
+volumes:
+  training:

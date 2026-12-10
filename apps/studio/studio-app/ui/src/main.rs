@@ -6,6 +6,8 @@
 //! but it deliberately compiles no UI.
 
 #[cfg(target_arch = "wasm32")]
+mod actions;
+#[cfg(target_arch = "wasm32")]
 mod api;
 #[cfg(target_arch = "wasm32")]
 mod app;
@@ -16,6 +18,10 @@ mod copy;
 #[cfg(target_arch = "wasm32")]
 mod deploy;
 #[cfg(target_arch = "wasm32")]
+mod deployment;
+#[cfg(target_arch = "wasm32")]
+mod gpu;
+#[cfg(target_arch = "wasm32")]
 mod models;
 #[cfg(target_arch = "wasm32")]
 mod panel;
@@ -25,6 +31,8 @@ mod product;
 mod simulate;
 #[cfg(target_arch = "wasm32")]
 mod tauri;
+#[cfg(target_arch = "wasm32")]
+mod teach;
 #[cfg(target_arch = "wasm32")]
 mod theme;
 #[cfg(target_arch = "wasm32")]

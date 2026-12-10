@@ -24,41 +24,14 @@ use crate::api::{
 use crate::copy::{SimulateText, catalog};
 use crate::panel::Panel;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Slot {
-    Walking,
-    Standing,
-    SitStand,
-    GroundPick,
-    KickLeft,
-    KickRight,
+use studio_core::domain::ModelSlot as Slot;
+
+pub(crate) trait SlotText {
+    fn name(self, text: &SimulateText) -> &'static str;
+    fn hint(self, text: &SimulateText) -> &'static str;
 }
 
-impl Slot {
-    const ALL: [Self; 6] = [
-        Self::Walking,
-        Self::Standing,
-        Self::SitStand,
-        Self::GroundPick,
-        Self::KickLeft,
-        Self::KickRight,
-    ];
-
-    fn index(self) -> usize {
-        match self {
-            Self::Walking => 0,
-            Self::Standing => 1,
-            Self::SitStand => 2,
-            Self::GroundPick => 3,
-            Self::KickLeft => 4,
-            Self::KickRight => 5,
-        }
-    }
-
-    fn basic(self) -> bool {
-        matches!(self, Self::Walking | Self::Standing)
-    }
-
+impl SlotText for Slot {
     fn name(self, text: &SimulateText) -> &'static str {
         match self {
             Self::Walking => text.slot_walking,
@@ -78,22 +51,6 @@ impl Slot {
             Self::GroundPick => text.slot_ground_pick_hint,
             Self::KickLeft => text.slot_kick_left_hint,
             Self::KickRight => text.slot_kick_right_hint,
-        }
-    }
-
-    fn matches(self, task: &str) -> bool {
-        let task = task.to_ascii_lowercase();
-        match self {
-            Self::Walking => task.contains("walk") || task.contains("velocity"),
-            Self::Standing => task.contains("stand") && !task.contains("sit"),
-            Self::SitStand => task.contains("sit"),
-            Self::GroundPick => task.contains("pick"),
-            Self::KickLeft => {
-                (task.contains("kick") || task.contains("ball")) && task.contains("left")
-            }
-            Self::KickRight => {
-                (task.contains("kick") || task.contains("ball")) && task.contains("right")
-            }
         }
     }
 }
@@ -125,18 +82,21 @@ fn number(value: &str) -> Option<f64> {
         .filter(|value| value.is_finite())
 }
 
-fn candidates(models: &[ModelRecord], slot: Slot) -> Vec<ModelRecord> {
+pub(crate) fn candidates(models: &[ModelRecord], slot: Slot) -> Vec<ModelRecord> {
     models
         .iter()
         .filter(|model| {
             model.kind == ModelKind::Onnx
-                && model.task.as_deref().is_some_and(|task| slot.matches(task))
+                && model.slot.map_or_else(
+                    || model.task.as_deref().is_some_and(|task| slot.matches(task)),
+                    |assigned| assigned == slot,
+                )
         })
         .cloned()
         .collect()
 }
 
-fn glyph(path: &'static str) -> impl IntoView {
+pub(crate) fn glyph(path: &'static str) -> impl IntoView {
     view! {
         <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d=path />
@@ -144,226 +104,14 @@ fn glyph(path: &'static str) -> impl IntoView {
     }
 }
 
-fn slot_art(slot: Slot) -> impl IntoView {
-    let index = slot.index();
-    let body = format!("slot-body-{index}");
-    let head = format!("slot-head-{index}");
+pub(crate) fn slot_image(slot: Slot) -> &'static str {
     match slot {
-        Slot::Walking => view! {
-            <svg viewBox="0 0 120 120" aria-hidden="true">
-                <defs>
-                    <linearGradient id=body.clone() x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0" stop-color="#FFC21A" />
-                        <stop offset="1" stop-color="#E9A700" />
-                    </linearGradient>
-                    <linearGradient id=head.clone() x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0" stop-color="#FFCB2C" />
-                        <stop offset="1" stop-color="#EDAB00" />
-                    </linearGradient>
-                </defs>
-                <ellipse cx="62" cy="104" rx="27" ry="5" fill="#8E9195" opacity=".42" />
-                <path d="M31 74l-10-2M33 80l-11 2" stroke="#FF8A2A" stroke-width="3" stroke-linecap="round" />
-                <g transform="rotate(-5 60 70)">
-                    <rect x="38" y="58" width="36" height="27" rx="10" fill=format!("url(#{})", body) />
-                    <rect x="43" y="70" width="26" height="14" rx="7" fill="#2B2D33" />
-                    <circle cx="49" cy="77" r="4.2" fill="#17181C" />
-                    <circle cx="66" cy="77" r="4.2" fill="#17181C" />
-                    <rect x="53" y="49" width="14" height="12" rx="4" fill="#23252B" />
-                    <rect x="39" y="15" width="42" height="40" rx="13" fill=format!("url(#{})", head) />
-                    <rect x="47" y="22" width="26" height="20" rx="6" fill="#15161A" />
-                    <circle cx="60" cy="32" r="6" fill="#2C2E35" stroke="#0C0D10" stroke-width="2" />
-                    <circle cx="59" cy="30" r="1.7" fill="#B9BEC7" />
-                    <rect x="56" y="9" width="8" height="7" rx="3" fill="#2B2D33" />
-                </g>
-                <g transform="rotate(18 46 86)">
-                    <rect x="42" y="78" width="9" height="22" rx="4.5" fill="#E9A700" />
-                    <circle cx="46" cy="80" r="6" fill="#3E4046" />
-                    <rect x="35" y="97" width="18" height="7" rx="3.5" fill="#F7A21E" />
-                </g>
-                <g transform="rotate(-24 74 88)">
-                    <rect x="69" y="78" width="9" height="22" rx="4.5" fill="#E9A700" />
-                    <circle cx="73" cy="80" r="6" fill="#3E4046" />
-                    <rect x="65" y="97" width="18" height="7" rx="3.5" fill="#F7A21E" />
-                </g>
-                <path d="M28 92c-7-5-11-10-13-16" stroke="#45E36B" stroke-width="4" stroke-linecap="round" fill="none" />
-                <path d="M15 76l-3 4 5 3" stroke="#45E36B" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none" />
-            </svg>
-        }.into_any(),
-        Slot::Standing => view! {
-            <svg viewBox="0 0 120 120" aria-hidden="true">
-                <defs>
-                    <linearGradient id=body.clone() x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0" stop-color="#FFC21A" />
-                        <stop offset="1" stop-color="#E9A700" />
-                    </linearGradient>
-                    <linearGradient id=head.clone() x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0" stop-color="#FFCB2C" />
-                        <stop offset="1" stop-color="#EDAB00" />
-                    </linearGradient>
-                </defs>
-                <ellipse cx="60" cy="105" rx="24" ry="4.5" fill="#8E9195" opacity=".42" />
-                <rect x="45" y="80" width="10" height="21" rx="5" fill="#E9A700" />
-                <rect x="65" y="80" width="10" height="21" rx="5" fill="#E9A700" />
-                <circle cx="50" cy="82" r="6" fill="#3E4046" />
-                <circle cx="70" cy="82" r="6" fill="#3E4046" />
-                <rect x="40" y="98" width="18" height="7" rx="3.5" fill="#F7A21E" />
-                <rect x="62" y="98" width="18" height="7" rx="3.5" fill="#F7A21E" />
-                <rect x="43" y="58" width="34" height="26" rx="10" fill=format!("url(#{})", body) />
-                <rect x="47" y="70" width="26" height="14" rx="7" fill="#2B2D33" />
-                <circle cx="53" cy="77" r="4.2" fill="#17181C" />
-                <circle cx="68" cy="77" r="4.2" fill="#17181C" />
-                <rect x="53" y="49" width="14" height="12" rx="4" fill="#23252B" />
-                <rect x="39" y="15" width="42" height="40" rx="13" fill=format!("url(#{})", head) />
-                <rect x="47" y="22" width="26" height="20" rx="6" fill="#15161A" />
-                <circle cx="60" cy="32" r="6" fill="#2C2E35" stroke="#0C0D10" stroke-width="2" />
-                <circle cx="59" cy="30" r="1.7" fill="#B9BEC7" />
-                <rect x="56" y="9" width="8" height="7" rx="3" fill="#2B2D33" />
-                <path d="M27 64h-6M28 71l-7 1M93 64h6M92 71l7 1" stroke="#45E36B" stroke-width="3.4" stroke-linecap="round" />
-            </svg>
-        }.into_any(),
-        Slot::SitStand => view! {
-            <svg viewBox="0 0 120 120" aria-hidden="true">
-                <defs>
-                    <linearGradient id=body.clone() x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0" stop-color="#FFC21A" />
-                        <stop offset="1" stop-color="#E9A700" />
-                    </linearGradient>
-                    <linearGradient id=head.clone() x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0" stop-color="#FFCB2C" />
-                        <stop offset="1" stop-color="#EDAB00" />
-                    </linearGradient>
-                </defs>
-                <ellipse cx="60" cy="103" rx="29" ry="5" fill="#8E9195" opacity=".42" />
-                <path d="M35 68l-8-1M36 75l-9 2" stroke="#FF8A2A" stroke-width="3" stroke-linecap="round" />
-                <rect x="38" y="62" width="38" height="26" rx="10" fill=format!("url(#{})", body) />
-                <rect x="44" y="73" width="26" height="14" rx="7" fill="#2B2D33" />
-                <circle cx="50" cy="80" r="4.2" fill="#17181C" />
-                <circle cx="67" cy="80" r="4.2" fill="#17181C" />
-                <rect x="53" y="53" width="14" height="12" rx="4" fill="#23252B" />
-                <rect x="38" y="19" width="42" height="40" rx="13" fill=format!("url(#{})", head) />
-                <rect x="46" y="26" width="26" height="20" rx="6" fill="#15161A" />
-                <circle cx="59" cy="36" r="6" fill="#2C2E35" stroke="#0C0D10" stroke-width="2" />
-                <circle cx="58" cy="34" r="1.7" fill="#B9BEC7" />
-                <rect x="55" y="13" width="8" height="7" rx="3" fill="#2B2D33" />
-                <g transform="rotate(26 52 92)">
-                    <rect x="37" y="84" width="10" height="20" rx="5" fill="#E9A700" />
-                    <rect x="30" y="95" width="18" height="7" rx="3.5" fill="#F7A21E" />
-                </g>
-                <g transform="rotate(-26 70 92)">
-                    <rect x="70" y="84" width="10" height="20" rx="5" fill="#E9A700" />
-                    <rect x="69" y="95" width="18" height="7" rx="3.5" fill="#F7A21E" />
-                </g>
-                <path d="M88 88c6-7 8-14 7-21" stroke="#45E36B" stroke-width="4" stroke-linecap="round" fill="none" />
-                <path d="M91 64l4 4 4-5" stroke="#45E36B" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none" />
-            </svg>
-        }.into_any(),
-        Slot::GroundPick => view! {
-            <svg viewBox="0 0 120 120" aria-hidden="true">
-                <defs>
-                    <linearGradient id=body.clone() x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0" stop-color="#FFC21A" />
-                        <stop offset="1" stop-color="#E9A700" />
-                    </linearGradient>
-                    <linearGradient id=head.clone() x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0" stop-color="#FFCB2C" />
-                        <stop offset="1" stop-color="#EDAB00" />
-                    </linearGradient>
-                </defs>
-                <ellipse cx="64" cy="105" rx="27" ry="4.5" fill="#8E9195" opacity=".42" />
-                <path d="M30 60l-7-3M31 67l-8 1" stroke="#FF8A2A" stroke-width="3" stroke-linecap="round" />
-                <g transform="rotate(32 58 76)">
-                    <rect x="42" y="58" width="34" height="27" rx="10" fill=format!("url(#{})", body) />
-                    <rect x="47" y="70" width="25" height="14" rx="7" fill="#2B2D33" />
-                    <rect x="53" y="49" width="14" height="12" rx="4" fill="#23252B" />
-                </g>
-                <g transform="rotate(58 48 48)">
-                    <rect x="28" y="24" width="42" height="40" rx="13" fill=format!("url(#{})", head) />
-                    <rect x="36" y="31" width="26" height="20" rx="6" fill="#15161A" />
-                    <circle cx="49" cy="41" r="6" fill="#2C2E35" stroke="#0C0D10" stroke-width="2" />
-                    <circle cx="48" cy="39" r="1.7" fill="#B9BEC7" />
-                    <rect x="45" y="18" width="8" height="7" rx="3" fill="#2B2D33" />
-                </g>
-                <g transform="rotate(10 76 90)">
-                    <rect x="70" y="80" width="10" height="20" rx="5" fill="#E9A700" />
-                    <rect x="66" y="98" width="18" height="7" rx="3.5" fill="#F7A21E" />
-                </g>
-                <rect x="62" y="86" width="20" height="16" rx="3" fill="#FF9A2E" stroke="#D97A16" stroke-width="2" />
-                <path d="M62 92h20" stroke="#D97A16" stroke-width="2" />
-                <path d="M44 88c-4 4-7 8-8 13" stroke="#45E36B" stroke-width="3.4" stroke-linecap="round" fill="none" />
-            </svg>
-        }.into_any(),
-        Slot::KickLeft => view! {
-            <svg viewBox="0 0 120 120" aria-hidden="true">
-                <defs>
-                    <linearGradient id=body.clone() x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0" stop-color="#FFC21A" />
-                        <stop offset="1" stop-color="#E9A700" />
-                    </linearGradient>
-                    <linearGradient id=head.clone() x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0" stop-color="#FFCB2C" />
-                        <stop offset="1" stop-color="#EDAB00" />
-                    </linearGradient>
-                </defs>
-                <ellipse cx="64" cy="106" rx="25" ry="4.5" fill="#8E9195" opacity=".42" />
-                <path d="M32 60l-7-2M33 67l-8 1" stroke="#FF8A2A" stroke-width="3" stroke-linecap="round" />
-                <rect x="44" y="56" width="34" height="27" rx="10" fill=format!("url(#{})", body) transform="rotate(-7 61 70)" />
-                <rect x="48" y="69" width="26" height="14" rx="7" fill="#2B2D33" />
-                <circle cx="54" cy="76" r="4.2" fill="#17181C" />
-                <circle cx="70" cy="76" r="4.2" fill="#17181C" />
-                <rect x="54" y="47" width="14" height="12" rx="4" fill="#23252B" />
-                <rect x="40" y="13" width="42" height="40" rx="13" fill=format!("url(#{})", head) />
-                <rect x="48" y="20" width="26" height="20" rx="6" fill="#15161A" />
-                <circle cx="61" cy="30" r="6" fill="#2C2E35" stroke="#0C0D10" stroke-width="2" />
-                <circle cx="60" cy="28" r="1.7" fill="#B9BEC7" />
-                <rect x="57" y="7" width="8" height="7" rx="3" fill="#2B2D33" />
-                <rect x="70" y="80" width="10" height="20" rx="5" fill="#E9A700" />
-                <rect x="66" y="98" width="18" height="7" rx="3.5" fill="#F7A21E" />
-                <g transform="rotate(26 48 88)">
-                    <rect x="36" y="80" width="10" height="22" rx="5" fill="#E9A700" />
-                    <circle cx="41" cy="82" r="6" fill="#3E4046" />
-                    <rect x="30" y="98" width="18" height="7" rx="3.5" fill="#F7A21E" />
-                </g>
-                <circle cx="24" cy="82" r="11" fill="#F5F5F5" stroke="#1D1D1F" stroke-width="1.4" />
-                <path d="M17 78l7 2 3 6 5-2M24 82l-1 7" stroke="#1D1D1F" stroke-width="1.4" fill="none" />
-                <path d="M39 98c-6-2-10-5-13-9" stroke="#45E36B" stroke-width="3.6" stroke-linecap="round" fill="none" />
-            </svg>
-        }.into_any(),
-        Slot::KickRight => view! {
-            <svg viewBox="0 0 120 120" aria-hidden="true">
-                <defs>
-                    <linearGradient id=body.clone() x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0" stop-color="#FFC21A" />
-                        <stop offset="1" stop-color="#E9A700" />
-                    </linearGradient>
-                    <linearGradient id=head.clone() x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0" stop-color="#FFCB2C" />
-                        <stop offset="1" stop-color="#EDAB00" />
-                    </linearGradient>
-                </defs>
-                <ellipse cx="56" cy="106" rx="25" ry="4.5" fill="#8E9195" opacity=".42" />
-                <path d="M88 60l7-2M87 67l8 1" stroke="#FF8A2A" stroke-width="3" stroke-linecap="round" />
-                <rect x="42" y="56" width="34" height="27" rx="10" fill=format!("url(#{})", body) transform="rotate(7 59 70)" />
-                <rect x="46" y="69" width="26" height="14" rx="7" fill="#2B2D33" />
-                <circle cx="50" cy="76" r="4.2" fill="#17181C" />
-                <circle cx="66" cy="76" r="4.2" fill="#17181C" />
-                <rect x="52" y="47" width="14" height="12" rx="4" fill="#23252B" />
-                <rect x="38" y="13" width="42" height="40" rx="13" fill=format!("url(#{})", head) />
-                <rect x="46" y="20" width="26" height="20" rx="6" fill="#15161A" />
-                <circle cx="59" cy="30" r="6" fill="#2C2E35" stroke="#0C0D10" stroke-width="2" />
-                <circle cx="58" cy="28" r="1.7" fill="#B9BEC7" />
-                <rect x="55" y="7" width="8" height="7" rx="3" fill="#2B2D33" />
-                <rect x="40" y="80" width="10" height="20" rx="5" fill="#E9A700" />
-                <rect x="36" y="98" width="18" height="7" rx="3.5" fill="#F7A21E" />
-                <g transform="rotate(-26 72 88)">
-                    <rect x="74" y="80" width="10" height="22" rx="5" fill="#E9A700" />
-                    <circle cx="79" cy="82" r="6" fill="#3E4046" />
-                    <rect x="72" y="98" width="18" height="7" rx="3.5" fill="#F7A21E" />
-                </g>
-                <circle cx="96" cy="82" r="11" fill="#F5F5F5" stroke="#1D1D1F" stroke-width="1.4" />
-                <path d="M89 78l7 2 3 6 5-2M96 82l-1 7" stroke="#1D1D1F" stroke-width="1.4" fill="none" />
-                <path d="M81 98c6-2 10-5 13-9" stroke="#45E36B" stroke-width="3.6" stroke-linecap="round" fill="none" />
-            </svg>
-        }.into_any(),
+        Slot::Walking => "microduck-art/walk.png",
+        Slot::Standing => "microduck-art/standup.png",
+        Slot::SitStand => "microduck-art/sitstand.png",
+        Slot::GroundPick => "microduck-art/grab.png",
+        Slot::KickLeft => "microduck-art/kickL.png",
+        Slot::KickRight => "microduck-art/kickR.png",
     }
 }
 
@@ -443,11 +191,13 @@ async fn prepare_request(
 async fn prepare_checkpoint(
     id: String,
     options: LaunchOptions,
+    task: Option<String>,
 ) -> std::result::Result<ViewerRequest, String> {
-    let Some(model) = resolve(vec![id]).await?.into_iter().next() else {
+    let Some(mut model) = resolve(vec![id]).await?.into_iter().next() else {
         return Err("the model library returned no record".to_owned());
     };
     let mut slots = ViewerSlots::default();
+    model.task = model.task.or(task);
     slots.set(index_for_task(model.task.as_deref()), slot_of(model));
     Ok(build_request(slots, options))
 }
@@ -475,12 +225,66 @@ fn slot_of(model: ResolvedModel) -> ViewerSlot {
 
 #[component]
 pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> impl IntoView {
+    let open_teaching = expect_context::<crate::teach::OpenTeaching>();
     let copy = Memo::new(move |_| catalog(locale.get()).simulate);
     let (mode, set_mode) = signal(Mode::Onnx);
     let (models, set_models) = signal(Vec::<ModelRecord>::new());
     let (onnx, set_onnx) = signal(vec![Option::<String>::None; 6]);
     let (official, set_official) = signal(vec![Option::<String>::None; 6]);
     let (checkpoint, set_checkpoint) = signal(Option::<String>::None);
+    let bindings = crate::actions::load();
+    let (custom, set_custom) = signal(Vec::<(String, String, Option<f64>)>::new());
+    let initial = crate::panel::take_model();
+    let local_simulation = RwSignal::new(
+        initial
+            .as_ref()
+            .is_some_and(|m| m.kind == ModelKind::Checkpoint),
+    );
+    let official_src = StoredValue::new(
+        match initial.as_ref().filter(|m| m.kind == ModelKind::Onnx) {
+            Some(model) if model.task.as_deref() == Some("Studio-RollStandWalk-Alpha-v1") => {
+                format!(
+                    "official-simulator/index.html?boot=1&lab=sequence&library={}&lang={}",
+                    model.id,
+                    locale.get_untracked().pick("zh", "en")
+                )
+            }
+            Some(model) => format!("official-simulator/index.html?boot=1&model={}", model.id),
+            None => "official-simulator/index.html?boot=1".to_owned(),
+        },
+    );
+    let assigned = initial
+        .as_ref()
+        .and_then(|m| bindings.as_ref().ok()?.iter().find(|a| a.model == m.id))
+        .map(|a| a.binding.clone());
+    let native_action = assigned.is_some();
+    if native_action {
+        local_simulation.set(true);
+    }
+    let initial_task = StoredValue::new(
+        initial
+            .as_ref()
+            .and_then(|m| m.task.clone().map(|task| (m.id.clone(), task))),
+    );
+    if let Some(model) = initial {
+        match model.kind {
+            ModelKind::Checkpoint => {
+                set_mode.set(Mode::Checkpoint);
+                set_checkpoint.set(Some(model.id));
+            }
+            ModelKind::Onnx if matches!(assigned, Some(crate::actions::Binding::Custom { .. })) => {
+            }
+            ModelKind::Onnx => {
+                let index = match assigned {
+                    Some(crate::actions::Binding::Slot(slot)) => Some(slot),
+                    _ => model.slot,
+                }
+                .map(Slot::index)
+                .unwrap_or_else(|| index_for_task(model.task.as_deref()));
+                set_onnx.update(|slots| slots[index] = Some(model.id));
+            }
+        }
+    }
     let (menu, set_menu) = signal(Option::<usize>::None);
     let (checkpoint_menu, set_checkpoint_menu) = signal(false);
     let (advanced, set_advanced) = signal(false);
@@ -521,33 +325,6 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
     let official_count =
         Memo::new(move |_| onnx.get().iter().filter(|slot| slot.is_none()).count());
     let local_count = Memo::new(move |_| onnx.get().iter().filter(|slot| slot.is_some()).count());
-
-    spawn_local(async move {
-        if let Ok(list) = api::models_list(None).await {
-            set_models.set(list);
-        }
-    });
-
-    spawn_local(async move {
-        let Ok(found) = api::viewer_defaults().await else {
-            return;
-        };
-        if let Some(project) = found.project {
-            set_rl_root.update(|root| {
-                if root.trim().is_empty() {
-                    *root = project;
-                }
-            });
-        }
-        if let Some(default_scene) = found.scene {
-            set_scene.update(|value| {
-                if value.trim().is_empty() {
-                    *value = default_scene;
-                }
-            });
-        }
-        set_official.set(found.models);
-    });
 
     {
         let poll = set_interval(
@@ -703,7 +480,7 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
         set_menu.set(None);
     };
 
-    let start = move |_| {
+    let start = move |standalone: bool| {
         if busy.get() {
             return;
         }
@@ -727,7 +504,11 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
             .enumerate()
             .filter_map(|(index, id)| id.clone().map(|id| (index, id)))
             .collect();
-        let official = official.get_untracked();
+        let official = if standalone {
+            vec![None; Slot::ALL.len()]
+        } else {
+            official.get_untracked()
+        };
         if checkpoint_id.is_none() && !has_base(&onnx, &official) {
             set_error.set(Some(text.start_needs_base.to_owned()));
             return;
@@ -757,7 +538,13 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
         set_error.set(None);
         spawn_local(async move {
             let prepared = match checkpoint_id {
-                Some(id) => prepare_checkpoint(id, options).await,
+                Some(id) => {
+                    let task = initial_task
+                        .get_value()
+                        .filter(|(key, _)| key == &id)
+                        .map(|(_, task)| task);
+                    prepare_checkpoint(id, options, task).await
+                }
                 None => prepare_request(picked, official, options).await,
             };
             match prepared {
@@ -782,6 +569,64 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
             set_busy.set(false);
         });
     };
+
+    spawn_local(async move {
+        match (bindings, api::models_list(None).await) {
+            (Ok(bindings), Ok(list)) => {
+                let mut custom = Vec::new();
+                for a in bindings {
+                    if !list.iter().any(|m| m.id == a.model) {
+                        continue;
+                    }
+                    match a.binding {
+                        crate::actions::Binding::Slot(slot) => {
+                            set_onnx.update(|slots| {
+                                slots[slot.index()].get_or_insert(a.model);
+                            });
+                        }
+                        crate::actions::Binding::Custom { name, seconds } => {
+                            custom.push((a.model, name, seconds))
+                        }
+                    }
+                }
+                set_models.set(list);
+                set_custom.set(custom);
+            }
+            (Err(message), _) => {
+                set_error.set(Some(message));
+                return;
+            }
+            (_, Err(failure)) => {
+                set_error.set(Some(failure.coded()));
+                return;
+            }
+        }
+        let found = match api::viewer_defaults().await {
+            Ok(found) => found,
+            Err(failure) => {
+                set_error.set(Some(failure.coded()));
+                return;
+            }
+        };
+        if let Some(project) = found.project {
+            set_rl_root.update(|root| {
+                if root.trim().is_empty() {
+                    *root = project;
+                }
+            });
+        }
+        if let Some(default_scene) = found.scene {
+            set_scene.update(|value| {
+                if value.trim().is_empty() {
+                    *value = default_scene;
+                }
+            });
+        }
+        set_official.set(found.models);
+        if native_action {
+            start(false);
+        }
+    });
 
     let end = move |_| {
         if ending.get() || busy.get() {
@@ -858,7 +703,13 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
         };
         spawn_local(async move {
             let prepared = match checkpoint_id {
-                Some(id) => prepare_checkpoint(id, options).await,
+                Some(id) => {
+                    let task = initial_task
+                        .get_value()
+                        .filter(|(key, _)| key == &id)
+                        .map(|(_, task)| task);
+                    prepare_checkpoint(id, options, task).await
+                }
                 None => prepare_request(picked, official, options).await,
             };
             match prepared {
@@ -1012,12 +863,31 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
                     .find(|model| &model.id == id)
                     .map(|model| model.name)
             })
-            .unwrap_or_else(|| "velocity.onnx".to_owned())
+            .unwrap_or_else(|| "velstand.onnx".to_owned())
     });
 
     view! {
         <div class="sim-console">
-            {move || if done.get() {
+            {move || (!done.get() && facts.get().is_none()).then(|| view! {
+                <nav class="simulation-modes" aria-label=locale.get().pick("仿真模式","Simulation mode")>
+                    <button type="button" class="segment" class:active=move||!local_simulation.get()
+                        aria-pressed=move||!local_simulation.get() on:click=move |_|local_simulation.set(false)>
+                        {move||locale.get().pick("官方仿真器","Official simulator")}
+                    </button>
+                    <button type="button" class="segment" class:active=move||local_simulation.get()
+                        aria-pressed=move||local_simulation.get() on:click=move |_|local_simulation.set(true)>
+                        {move||locale.get().pick("本地模型仿真","Local model simulation")}
+                    </button>
+                    <button type="button" class="segment" on:click=move |_|{open_teaching.0.set(true);set_panel.set(Panel::Train);}>{move||locale.get().pick("教鸭子一个动作","Teach a behavior")}</button>
+                </nav>
+            })}
+            {move || if !local_simulation.get() && !done.get() && facts.get().is_none() {
+                view! {
+                    <iframe class="official-simulator" title="Pollen Robotics Microduck Simulator"
+                        src=official_src.get_value() lang=move ||locale.get().pick("zh","en")
+                        allow="autoplay; fullscreen; gamepad" allowfullscreen=true></iframe>
+                }.into_any()
+            } else if done.get() {
                 let text = copy.get();
                 view! {
                     <div class="summary-view">
@@ -1263,6 +1133,22 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
                             </div>
                         </div>
 
+                            {move ||(!custom.get().is_empty()).then(||view!{
+                                <div class="custom-action-bar"><span class="ctl-label">{locale.get().pick("自定义动作","Custom actions")}</span><div class="custom-action-buttons">
+                                {custom.get().into_iter().map(|(id,name,seconds)|view!{
+                                    <button class="secondary" type="button" on:click=move |_|{
+                                        let id=id.clone();
+                                        spawn_local(async move {
+                                            match api::model_path(id).await {
+                                                Ok(path)=>send("action",vec![Value::String(path),json(seconds.unwrap_or(0.0))]),
+                                                Err(failure)=>set_error.set(Some(failure.coded())),
+                                            }
+                                        });
+                                    }>{name}</button>
+                                }).collect_view()}
+                                <button class="ghost" type="button" on:click=move |_|send("endAction",vec![])>{locale.get().pick("退出动作","Exit action")}</button>
+                                </div></div>
+                            })}
                         <div class="sim-log">
                             <div class="log-head">
                                 <h2>{text.sim_log}</h2>
@@ -1331,13 +1217,18 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
                             {move || if mode.get() == Mode::Onnx {
                                 let text = copy.get();
                                 view! {
+                                    {move ||(!custom.get().is_empty()).then(||view!{
+                                        <div class="custom-action-bar"><strong>{locale.get().pick("可在仿真中触发的动作","Actions available during simulation")}</strong>
+                                            <span>{custom.get().into_iter().map(|(_,name,_)|name).collect::<Vec<_>>().join(" · ")}</span>
+                                        </div>
+                                    })}
                                     <div class="slot-grid">
                                         {Slot::ALL.into_iter().map(|slot| {
                                             let index = slot.index();
                                             view! {
                                                 <article class="slot-card">
                                                     <div class="slot-top">
-                                                        <div class="slot-thumb">{slot_art(slot)}</div>
+                                                        <img class="slot-thumb" src=slot_image(slot) alt=""/>
                                                         <div class="slot-copy">
                                                             <span class="slot-badge">
                                                                 {if slot.basic() { text.slot_basic } else { text.slot_action }}
@@ -1720,7 +1611,7 @@ pub fn SimViewer(locale: ReadSignal<Locale>, set_panel: WriteSignal<Panel>) -> i
                                     type="button"
                                     class="primary"
                                     disabled=move || busy.get() || (mode.get() == Mode::Checkpoint && checkpoint.get().is_none())
-                                    on:click=start
+                                    on:click=move |_| start(false)
                                 >
                                     {glyph("M8 5.5v13l10.5-6.5Z")}
                                     {move || if busy.get() { text.starting_viewer } else { text.start_viewer }}

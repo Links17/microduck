@@ -1,9 +1,7 @@
 //! Readiness checks for the pieces the simulation and training commands need.
 //!
-//! The studio does not install Python itself yet; a person points it at a
-//! `microduck_rl` checkout. This check says which of those paths exist before a
-//! start fails, which is the difference between "the body did not start" and
-//! "there is no `duck-body` in that checkout".
+//! These checks address the checkout or runtime project selected by the caller.
+//! The model page can install a local export runtime on Apple Silicon.
 
 use std::path::{Path, PathBuf};
 

@@ -1,0 +1,5 @@
+.env
+data
+bundle.tar.gz
+__pycache__
+.git

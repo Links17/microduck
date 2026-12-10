@@ -1,0 +1,4 @@
+.env
+data/
+bundle.tar.gz
+__pycache__/

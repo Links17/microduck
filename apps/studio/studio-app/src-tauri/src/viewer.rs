@@ -2,7 +2,7 @@
 //!
 //! `infer_policy.py` normally opens a MuJoCo desktop window. The studio runs it
 //! through [`scripts/studio_viewer.py`], which swaps that window for an
-//! offscreen renderer and streams RGBA frames over a loopback socket. This
+//! offscreen renderer and streams JPEG frames over a loopback socket. This
 //! module owns the process, the frame half of that socket, the camera input and
 //! the JSON commands the UI sends.
 
@@ -57,8 +57,7 @@ pub struct ViewerSlots {
     pub kick_right: Option<ViewerSlot>,
 }
 
-/// Official policies and a runtime project found in a local WonderRL
-/// installation, in the six slot order the UI uses.
+/// Pollen policy weights and local Microduck simulation checkout.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ViewerDefaults {
@@ -66,25 +65,22 @@ pub struct ViewerDefaults {
     pub project: Option<String>,
     #[serde(default)]
     pub models: Vec<Option<String>>,
-    /// The runtime's inference scene: the room the official app shows, not the
-    /// bare training plane `infer_policy.py` falls back to.
+    /// None lets the official script select the scene for the active policies.
     #[serde(default)]
     pub scene: Option<String>,
 }
 
 const OFFICIAL_MODELS: [&str; 6] = [
-    "walk/velocity.onnx",
-    "stand/stand.onnx",
-    "sitstand/sitstand.onnx",
-    "groundpick/ground_pick.onnx",
-    "kickL/ball_kick_left.onnx",
-    "kickR/ball_kick_right.onnx",
+    "velstand.onnx",
+    "alpha_stand.onnx",
+    "alpha_sitstand.onnx",
+    "alpha_ground_pick.onnx",
+    "ball_kick_left.onnx",
+    "ball_kick_right.onnx",
 ];
 
-/// The runtime's apartment scene. It wraps the lightweight deployment robot
-/// (about 215k vertices, against 2.64M in the training export), so a run
-/// opens in a room at a viewable frame rate instead of the bare training plane.
-const INFERENCE_SCENE: &str = "src/mjlab_microduck/robot/microduck/scene_apartment.xml";
+const MICRODUCK_SCENE: &str = "src/mjlab_microduck/robot/microduck/scene.xml";
+const APARTMENT_SCENE: &str = "src/mjlab_microduck/robot/microduck/scene_apartment.xml";
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -443,54 +439,37 @@ impl ResolvedModels {
     }
 }
 
-/// Discover the official policies and runtime project of a local WonderRL
-/// installation. Nothing is copied; the paths are used as they are.
+/// Discover the official inference checkout and the policy set installed by seed-policies.sh.
 pub fn defaults() -> ViewerDefaults {
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_default();
-    discover(&home.join(".config/WonderRL"))
+    let project = std::env::var_os("MICRODUCK_RL_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join("Documents/github/microduck_rl"));
+    discover(&project, &workspace::data_dir().join("policies/current"))
 }
 
-fn discover(config: &Path) -> ViewerDefaults {
+fn discover(project: &Path, policies: &Path) -> ViewerDefaults {
     let models = OFFICIAL_MODELS
         .iter()
-        .map(|relative| {
-            let path = config.join("official-models").join(relative);
+        .map(|name| {
+            let path = policies.join(name);
             path.is_file().then(|| path.to_string_lossy().into_owned())
         })
         .collect();
-    let project = newest_project(&config.join("runtimes"));
-    let scene = project
-        .as_deref()
-        .map(|project| Path::new(project).join(INFERENCE_SCENE))
-        .filter(|scene| scene.is_file())
-        .map(|scene| scene.to_string_lossy().into_owned());
+    let ready = [
+        "scripts/infer_policy.py",
+        ".venv/bin/python",
+        MICRODUCK_SCENE,
+    ]
+    .iter()
+    .all(|file| project.join(file).is_file());
     ViewerDefaults {
-        project,
+        project: ready.then(|| project.to_string_lossy().into_owned()),
         models,
-        scene,
+        scene: None,
     }
-}
-
-fn newest_project(runtimes: &Path) -> Option<String> {
-    let mut newest: Option<(std::time::SystemTime, PathBuf)> = None;
-    for entry in std::fs::read_dir(runtimes).ok()?.flatten() {
-        let project = entry.path().join("project");
-        if !project.join("scripts/infer_policy.py").is_file()
-            || !project.join(".venv/bin/python").is_file()
-        {
-            continue;
-        }
-        let modified = entry
-            .metadata()
-            .and_then(|metadata| metadata.modified())
-            .unwrap_or(std::time::UNIX_EPOCH);
-        if newest.as_ref().is_none_or(|(time, _)| modified > *time) {
-            newest = Some((modified, project));
-        }
-    }
-    newest.map(|(_, project)| project.to_string_lossy().into_owned())
 }
 
 fn auto_csv(root: &Path) -> Result<PathBuf> {
@@ -543,7 +522,11 @@ impl Spec {
                 "bind a walking, standing or sit-stand model before a start",
             ));
         }
-        let scene = optional_file(request.scene.as_deref(), "a scene")?;
+        let scene = optional_file(request.scene.as_deref(), "a scene")?.or_else(|| {
+            let apartment = root.join(APARTMENT_SCENE);
+            (models.kick_left.is_none() && models.kick_right.is_none() && apartment.is_file())
+                .then_some(apartment)
+        });
         if let Some(scene) = &scene
             && scene.extension().and_then(|ext| ext.to_str()) != Some("xml")
         {
@@ -864,7 +847,10 @@ fn command_line(input: &ViewerInput) -> Result<String> {
         "drive" => input.args.len() == 3 && input.args.iter().all(serde_json::Value::is_number),
         "speed" => input.args.len() == 1 && input.args[0].is_number(),
         "push" => input.args.len() == 4 && input.args.iter().all(serde_json::Value::is_number),
-        "reset" | "poseReset" => input.args.is_empty(),
+        "action" => matches!(input.args.as_slice(), [serde_json::Value::String(path), duration]
+            if Path::new(path).is_absolute() && Path::new(path).extension().is_some_and(|e|e.eq_ignore_ascii_case("onnx"))
+            && duration.as_f64().is_some_and(|s|s==0.0 || (0.05..=600.0).contains(&s))),
+        "endAction" | "reset" | "poseReset" => input.args.is_empty(),
         "pose" => {
             matches!(input.args.as_slice(), [serde_json::Value::String(_), value] if value.is_number())
         }
@@ -943,6 +929,7 @@ fn export_checkpoint(
         .arg(checkpoint)
         .arg("--onnx-file")
         .arg(&output)
+        .args(["--num-envs", "1"])
         .arg("--device")
         .arg("cpu")
         .current_dir(root)
@@ -1187,6 +1174,32 @@ mod tests {
         assert!(spec.command.contains("--new-cmd-obs"));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn scene_defaults_preserve_kicks_and_explicit_overrides() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        write(&root.join(".venv/bin/python"), "", true);
+        write(&root.join("scripts/infer_policy.py"), "", false);
+        let policy = root.join("policy.onnx");
+        write(&policy, "", false);
+        let mut request = request(root);
+        request.slots.walking = slot(&policy);
+        let preview = |r: &ViewerRequest| Spec::validate(r).unwrap().command;
+        assert!(!preview(&request).contains("--scene"));
+        write(&root.join(APARTMENT_SCENE), "<mujoco/>", false);
+        assert!(preview(&request).contains(APARTMENT_SCENE));
+        request.slots.kick_left = slot(&policy);
+        assert!(!preview(&request).contains("--scene"));
+        request.slots.kick_left = None;
+        request.slots.kick_right = slot(&policy);
+        assert!(!preview(&request).contains("--scene"));
+        let custom = root.join("custom.xml");
+        write(&custom, "<mujoco/>", false);
+        request.scene = Some(custom.to_string_lossy().into_owned());
+        assert!(preview(&request).contains("custom.xml"));
+    }
+
     #[test]
     fn official_models_and_project_are_discovered() {
         let directory = tempfile::tempdir().unwrap();
@@ -1196,30 +1209,26 @@ mod tests {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, b"x").unwrap();
         }
-        let project = config.join("runtimes/wonderduck-abc/project");
+        let project = config.join("microduck_rl");
         std::fs::create_dir_all(project.join("scripts")).unwrap();
         std::fs::create_dir_all(project.join(".venv/bin")).unwrap();
-        std::fs::create_dir_all(project.join(INFERENCE_SCENE).parent().unwrap()).unwrap();
+        std::fs::create_dir_all(project.join(MICRODUCK_SCENE).parent().unwrap()).unwrap();
         std::fs::write(project.join("scripts/infer_policy.py"), b"# fake\n").unwrap();
         std::fs::write(project.join(".venv/bin/python"), b"# fake\n").unwrap();
-        std::fs::write(project.join(INFERENCE_SCENE), b"<mujoco/>").unwrap();
+        std::fs::write(project.join(MICRODUCK_SCENE), b"<mujoco/>").unwrap();
 
-        let found = discover(config);
+        let found = discover(&project, &config.join("official-models"));
         assert_eq!(found.models.len(), 6);
         assert!(found.models.iter().all(Option::is_some));
         let expected = project.to_string_lossy().into_owned();
         assert_eq!(found.project.as_deref(), Some(expected.as_str()));
-        let scene = project.join(INFERENCE_SCENE);
-        assert_eq!(
-            found.scene.as_deref(),
-            Some(scene.to_string_lossy().as_ref())
-        );
+        assert_eq!(found.scene, None);
     }
 
     #[test]
-    fn a_missing_wonderl_installation_yields_no_defaults() {
+    fn a_missing_pollen_installation_yields_no_defaults() {
         let directory = tempfile::tempdir().unwrap();
-        let found = discover(&directory.path().join("WonderRL"));
+        let found = discover(directory.path(), directory.path());
         assert_eq!(found.models.len(), 6);
         assert!(found.models.iter().all(Option::is_none));
         assert_eq!(found.project, None);
@@ -1354,7 +1363,9 @@ mod tests {
             &python,
             &format!(
                 "#!/bin/sh\necho x >> {}\nwhile [ $# -gt 0 ]; do\n\
+                 if [ \"$1\" = \"--num-envs\" ]; then envs=\"$2\"; fi\n\
                  if [ \"$1\" = \"--onnx-file\" ]; then out=\"$2\"; fi\nshift\ndone\n\
+                 [ \"$envs\" = 1 ] || exit 1\n\
                  printf exported > \"$out\"\n",
                 counter.display()
             ),

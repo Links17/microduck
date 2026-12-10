@@ -1,0 +1,71 @@
+@import url("./pollen.css");
+
+:host {
+  display: block;
+  color: var(--text);
+  background: var(--surface);
+  border-inline-start: 1px solid var(--border-strong);
+  font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+}
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+.inspector { height: 100%; display: flex; flex-direction: column; }
+fieldset {
+  flex: 1; min-height: 0; min-width: 0; overflow: auto;
+  margin: 0; padding: 0; border: 0; overscroll-behavior: contain;
+}
+section { display: grid; gap: 10px; padding: 16px 18px 18px; }
+#demos section { border-top: 1px solid var(--border); }
+h2 { margin: 0 0 3px; font: 600 18px/1.25 var(--display); letter-spacing: .025em; }
+h3 { margin: 10px 0 4px; font: 600 13px var(--mono); color: var(--text); }
+label { display: grid; gap: 4px; min-width: 0; font-weight: 600; }
+select, input, button, .file-picker {
+  font: inherit; color: var(--text);
+  border: 1px solid var(--border-strong); background: var(--surface-2);
+  border-radius: 3px; min-width: 0; max-width: 100%;
+}
+select, input, .file-picker { width: 100%; min-height: 34px; padding: 6px 9px; }
+button {
+  cursor: pointer; padding: 6px 10px;
+  line-height: 1.3; background: var(--surface);
+}
+button:not(.primary):hover:enabled, .file-picker:hover { border-color: var(--text); background: var(--surface-2); }
+button:disabled, input:disabled, select:disabled { color: var(--muted); cursor: default; }
+button:focus-visible, input:focus-visible, select:focus-visible, .file-picker:focus-within {
+  outline: 2px dashed var(--text); outline-offset: 2px;
+}
+.file-picker {
+  display: block; position: relative; font-weight: 500;
+  border-style: dashed; cursor: pointer;
+}
+.file-picker input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.primary { justify-self: start; margin: 2px 3px 3px 0; }
+p { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+#criteria { padding-inline-start: 9px; border-inline-start: 2px solid var(--accent); }
+#models { white-space: pre-line; }
+#training-help:empty { display: none; }
+#models, #count { font: 12px/1.45 var(--mono); }
+.actions, .row-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.training-fields { display: grid; grid-template-columns: minmax(0, 3fr) minmax(95px, 2fr); gap: 10px; }
+#results:empty, #episodes:empty { display: none; }
+ul { list-style: none; padding: 0; margin: 0; }
+li {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 6px; padding: 8px; background: var(--surface-2);
+  border-block-end: 1px solid var(--border); font: 12px/1.45 var(--mono);
+}
+li[data-outcome] { border-inline-start: 3px solid var(--border-strong); }
+li[data-outcome="pass"] { border-inline-start-color: var(--accent); }
+li[data-outcome="fail"] { border-inline-start-color: var(--danger); }
+.row-actions button { font: 500 12px/1.3 system-ui; }
+footer {
+  display: flex; align-items: center; gap: 10px; justify-content: space-between;
+  padding: 8px 16px; border-top: 1px solid var(--border); background: var(--surface-2);
+}
+footer:has(output:empty):not(:has(button:not([hidden]))) { display: none; }
+output { min-width: 0; max-height: 5.5em; overflow: auto; overflow-wrap: anywhere; }
+#retry { flex: none; border-color: var(--accent-strong); }
+#stop { flex: none; border-color: var(--danger); }
+@media (max-width: 680px) {
+  :host { border-inline-start: 0; border-top: 1px solid var(--border-strong); }
+}

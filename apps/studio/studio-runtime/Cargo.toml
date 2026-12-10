@@ -6,16 +6,19 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+tempfile = "3"
 fs2 = "0.4"
 studio-core = { path = "../studio-core" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = "0.11.0"
 tracing = { workspace = true }
+url.workspace = true
 ureq = { version = "2.12", default-features = false, features = ["tls"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
-[dev-dependencies]
-tempfile = "3"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"

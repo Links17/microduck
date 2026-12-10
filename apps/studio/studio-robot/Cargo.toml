@@ -11,12 +11,16 @@ license.workspace = true
 webrtc = ["dep:futures-util", "dep:tokio-tungstenite", "dep:webrtc", "dep:rustls"]
 
 [dependencies]
+btleplug = "0.11"
+btd = { path = "../../../btd" }
+reqwest = { version = "0.13.4", default-features = false, features = ["json"] }
+sha2 = "0.11.0"
 studio-core = { path = "../studio-core" }
 duck-ipc-proto = { path = "../../../duck-ipc-proto" }
 async-trait = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-tokio = { workspace = true, features = ["net", "io-util", "sync", "time", "macros", "rt"] }
+tokio = { workspace = true, features = ["net", "io-util", "process", "sync", "time", "macros", "rt"] }
 tracing = { workspace = true }
 
 # `webrtc` is the pure-Rust Pion port: ICE, DTLS and SCTP in one crate. The

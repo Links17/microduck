@@ -20,6 +20,13 @@ pub fn data_dir() -> PathBuf {
     base
 }
 
+pub fn export_runtime_folder() -> PathBuf {
+    std::fs::read(data_dir().join("export-location.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_else(|| data_dir().join("runtimes"))
+}
+
 pub fn training_dir() -> PathBuf {
     data_dir().join("training")
 }

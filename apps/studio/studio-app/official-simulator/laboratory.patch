@@ -1,0 +1,143 @@
+diff --git a/app/src/App.jsx b/app/src/App.jsx
+index d75c6f2..5270823 100644
+--- a/app/src/App.jsx
++++ b/app/src/App.jsx
+@@ -13,6 +13,7 @@ import TitleMenu from "./ui/TitleMenu.jsx";
+ import { useGame } from "./store.js";
+
+ export default function App() {
++  const laboratory = new URLSearchParams(location.search).has("lab");
+   useEffect(() => {
+     const params = new URLSearchParams(location.search);
+
+@@ -80,10 +81,10 @@ export default function App() {
+       <GameCanvas />
+       <Halftone />
+       <CrtOverlay />
+-      <Hud />
+-      <TouchOverlay />
+-      <BiosOverlay />
+-      <TitleMenu />
++      {!laboratory && <Hud />}
++      {!laboratory && <TouchOverlay />}
++      {!laboratory && <BiosOverlay />}
++      {!laboratory && <TitleMenu />}
+     </>
+   );
+ }
+diff --git a/app/src/game/game.js b/app/src/game/game.js
+index 80dd0fe..2f3c4d0 100644
+--- a/app/src/game/game.js
++++ b/app/src/game/game.js
+@@ -540,7 +540,8 @@ async function boot({ scene, camera, renderer }) {
+     getManualOverride: () => padSource.isActive() || touchSource.isActive() || kbSource.isActive(),
+   });
+   // Keyboard, pad and touch preempt by priority; waypoint is the fallback.
+-  const controller = new Controller({ sources: [padSource, touchSource, kbSource, waypointSource] });
++  const laboratory = new URLSearchParams(location.search).has("lab");
++  const controller = new Controller({ sources: laboratory ? [] : [padSource, touchSource, kbSource, waypointSource] });
+   // Right-stick camera state, read by the telemetry before the camera-orbit
+   // section below has evaluated.
+   let padOrbitLive = false;
+@@ -705,7 +706,7 @@ async function boot({ scene, camera, renderer }) {
+     ball?.despawn({ cancelQueued: true, parkPhysics: parkBallPhysics });
+     ballActive = false;
+     syncButtons();
+-    ceremony?.playRespawn();
++    if (!laboratory) ceremony?.playRespawn();
+   }
+   resetSim();
+
+@@ -1229,7 +1230,7 @@ async function boot({ scene, camera, renderer }) {
+     model.hfield_size[2] = Math.max(reliefScale * RELIEF_HMAX, 1e-4);
+     if (reliefGridMat) reliefGridMat.uniforms.uTopoScale.value = reliefScale;
+   }
+-  let running = true;
++  let running = !laboratory;
+   (async function controlLoop() {
+     let next = performance.now();
+     let count = 0, hzT0 = next;
+@@ -2205,6 +2206,37 @@ async function boot({ scene, camera, renderer }) {
+   // Deterministic hooks for automated verification (rAF pauses in
+   // background tabs, and the control loop is async).
+   window.rl = {
++    // The laboratory owns the simulation clock. Ordinary play keeps its 50 Hz loop.
++    lab: laboratory ? {
++      reset(seed) {
++        resetSim();
++        const yaw = ((Math.imul(seed, 2654435761) >>> 0) / 4294967296 - .5) * .18;
++        data.qpos[3] = Math.cos(yaw / 2);
++        data.qpos[6] = Math.sin(yaw / 2);
++        data.qvel[1] = Math.sin(seed) * .025;
++        mujoco.mj_forward(model, data);
++        return Array.from(data.qpos);
++      },
++      async tick(session, command, phaseCode) {
++        const input = buildObs().slice();
++        input.fill(0, OBS_SIZE - CMD_SIZE);
++        input.set(command, OBS_SIZE - CMD_SIZE);
++        input[OBS_SIZE - 1] = phaseCode;
++        const feed = new ort.Tensor("float32", input, [1, OBS_SIZE]);
++        const output = await session.run({[session.inputNames[0]]:feed});
++        const action = output[session.outputNames[0]].data;
++        if (action.length !== NUM_JOINTS || !action.every(Number.isFinite)) throw new Error("Invalid policy action");
++        lastAction.set(action);
++        for (let j=0; j<NUM_JOINTS; j++) data.ctrl[j] = DEFAULT_POSE[j] + action[j] * ACTION_SCALE;
++        for (let j=0; j<DECIMATION; j++) mujoco.mj_step(model, data);
++        return {obs:Array.from(input),action:Array.from(action),pose:Array.from(data.qpos)};
++      },
++      pose(q) {
++        data.qpos.set(q);
++        mujoco.mj_forward(model, data);
++        syncRig();
++      },
++    } : null,
+     get model() { return model; },
+     get data() { return data; },
+     mujoco, camera, controls,
+@@ -2272,6 +2304,10 @@ async function boot({ scene, camera, renderer }) {
+   // Boot complete: the sim/HUD go live immediately. The BIOS readout (if
+   // the user already waddled in, or when they do) sees bootDone and closes
+   // with READY. + fade on its own.
++  if (laboratory) {
++    ceremony.setReveal(1);
++    ceremony.setFx(1);
++  }
+   setStore({ bootDone: true });
+
+   // ?move=<ref> / ?policy=<ref> / ?session=<id> (parsed in App.jsx into the
+diff --git a/app/src/ui/StudioMoves.jsx b/app/src/ui/StudioMoves.jsx
+index 254bfae..235eae6 100644
+--- a/app/src/ui/StudioMoves.jsx
++++ b/app/src/ui/StudioMoves.jsx
+@@ -20,7 +20,7 @@ export default function StudioMoves() {
+       setModels(rows.filter(row => row.kind === "onnx"));
+       const initialId = new URLSearchParams(location.search).get("model");
+       const initial = rows.find(row => row.id === initialId);
+-      if (initial?.task?.startsWith("Mjlab-Velocity-")) setSlot("walk");
++      if (initial?.task?.startsWith("Mjlab-Velocity-") || initial?.task === "Studio-ImitateWalk-Alpha-v1") setSlot("walk");
+     }).catch(e => setError(String(e.message || e)));
+   }, [invoke]);
+   async function load() {
+diff --git a/app/src/store.js b/app/src/store.js
+--- a/app/src/store.js
++++ b/app/src/store.js
+@@ -59,6 +59,11 @@
+ // playBios), so no reactivity is needed and log spam never re-renders React.
+ // Entries: { label, status, raw, halt, progress } - status null = pending.
+ export const bootLog = [];
++// The Studio laboratory hides the BIOS overlay but uses its real milestones.
++gameApi.bootStage = () => {
++  const pending = bootLog.filter(entry => !entry.raw && entry.status === null).at(-1);
++  return pending ? [pending.label, pending.progress].filter(Boolean).join(" ") : "";
++};
+
+ export const bootLine = (label) => {
+   const entry = { label, status: null, raw: false, progress: null };
+@@ -83,5 +88,5 @@
+   if (s.bootFailed || s.bootDone) return;
+   bootNote(`>> ${detail}`);
+   bootLog.push({ label: "SYSTEM HALTED", status: "", raw: true, halt: true });
+-  useGame.setState({ bootFailed: true, menuOpen: false, biosVisible: true });
++  useGame.setState({ bootFailed: true, bootError: String(detail), menuOpen: false, biosVisible: true });
+ }

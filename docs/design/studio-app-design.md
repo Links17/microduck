@@ -16,6 +16,10 @@ Hiwonder's WonderRL, audited in `apps/studio/PARITY.md`. Branding, assets and
 copy are Microduck's; the parity matrix is the contract, not a claim of
 byte-identical UI.
 
+## Workbench appearance
+
+The desktop shell, simulation action loader and behavior laboratory share the palette and controls in [pollen.css](../../apps/studio/studio-app/ui/pollen.css). Pollen’s simulator uses Anton for display text, system type for prose, and monospace for readouts. Studio bundles Anton for offline use and falls back to system Chinese fonts. Orange primary controls have an ink keyline and a hard offset shadow that retracts when pressed. Yellow identifies the active workbench page. Focus outlines, disabled controls and reduced motion work in both themes. Saved plans, training fields and behavior evaluation share an in-window choice menu. It shows the selected value, supports keyboard navigation and opens above a field when space below is limited. [Pollen simulator controls](https://huggingface.co/spaces/pollen-robotics/microduck-simulator/blob/a0d6bdcb515a73dbcae72ef6b5d281f18cf5da7d/app/src/ui/comic.jsx)
+
 ## Layers and folders
 
 The app is four crates with a one-way dependency direction: `studio-app` (Tauri + Leptos) →
@@ -154,29 +158,18 @@ The studio orchestrates Python MuJoCo; it does not reimplement physics or
 rendering. Two entry points share the twin
 ([`simulation.md`](simulation.md) owns the seam).
 
-The Simulate panel has two preparation modes over one viewer. **ONNX inference**
+The Simulate panel bundles a pinned build of the Pollen Robotics Microduck Simulator. The scene can load a local ONNX file or read an ONNX library entry by ID through the desktop shell. The official loader validates inference before replacing the walk, sit/stand or episodic slot. Explicit-state LSTM graphs consume the preceding tick’s hidden and cell tensors, reset at episode boundaries. R ends a running local trick early. At exit the official walker takes over if upright, otherwise the existing stand recovery runs from the current pose. Checkpoint handoffs open the native viewer. **ONNX inference**
 shows the six robot policy slots — walking, standing, sit/stand, ground pick,
 left kick and right kick — as illustrated cards. A per-slot menu offers the
 official default, the local records whose task matches that slot, and a restore
-row. `viewer_defaults` discovers a local WonderRL installation and reads it in
-place: the six official ONNX files under
-`~/.config/WonderRL/official-models`, and the newest runtime project under
-`~/.config/WonderRL/runtimes` that carries both `scripts/infer_policy.py` and
-`.venv/bin/python`. Nothing is copied into the studio or its installer. The
-project pre-fills the repository root and the official files fill every slot the
-user has not bound to a local record; a local selection wins. A start resolves
-the local ids through `models_resolve` and passes the official paths directly.
-The official online feed has no endpoint here, so a machine without WonderRL
-still shows the official rows but cannot run them: a start then needs at least
-one local walking, standing or sit-stand model, and says which base is missing.
-Ground pick and both kicks stay optional; the runtime requires one of the three
-base policies and treats the rest as triggered behaviors. The same discovery
-points the custom-scene field at the runtime's apartment scene
-(`…/robot/microduck/scene_apartment.xml`) when it exists. That scene wraps the
-lightweight deployment robot — about 215k vertices, against 2.64M in the
-training export, which renders at roughly a third of the frame rate — so a run
-opens in a room rather than the bare training plane `infer_policy.py` falls
-back to; the user can clear or replace the path. **Checkpoint
+row. Local simulation runs the Pollen microduck_rl checkout selected by
+MICRODUCK_RL_ROOT, the repository field or the default ~/Documents/github/microduck_rl.
+The Studio data directory's policies/current contains the official Pollen policy set
+installed by scripts/seed-policies.sh. Imported models override individual slots.
+An explicit XML scene takes priority. With either kick slot bound, the inference
+script chooses its ball scene. Other runs use the lightweight apartment scene
+when the checkout provides it, or the inference script’s default otherwise.
+**Checkpoint
 simulation** is a single panel over the model library: one `.pt` record is
 resolved, its recorded task selects the policy slot, and the backend exports it
 before the run. Both modes share the collapsible advanced block: repository
@@ -194,7 +187,7 @@ before the child starts; the bridge encodes them with Pillow, so the app never
 converts or encodes pixels and the socket carries the compressed size instead
 of width×height×4 bytes. The request for each frame is six doubles (orbit,
 pan, zoom, reset). The Rust side asks for the next frame as soon as the current
-one arrives, so the bridge renders while the app converts and encodes the frame
+one arrives, so the bridge renders while the app forwards the JPEG frame
 it just read. Only the first light casts shadows — each casting light renders
 the whole scene into a 4096² shadow map every frame, and a fill light's second
 shadow costs about as much as the rest of the frame. Driving, speed, pause,
@@ -246,10 +239,24 @@ simulation command. Custom scenes are `.xml` and are passed as `--scene`.
 
 ## Training
 
-The studio orchestrates `microduck_rl`'s own training command; it does not
-implement RL. The task registry is read at run time with `uv run list-envs`, so
-the repository stays the source of truth for which tasks exist; the studio keeps
-the rows whose ids name this robot.
+The [teaching workflow](studio-teach-a-behavior.md) owns goal interpretation, behavioral evaluation, recorded demonstrations, checkpoint lineage and composite skill training.
+
+SenseCraft GPU jobs are owned by the server across desktop disconnects. The Training panel combines local, SSH and SenseCraft jobs in one chronological history with a shared status filter. The managed detail shows real runner metrics, the reward curve and verified checkpoint and policy downloads through the model library. Its ONNX handoff opens the existing simulator. [Service configuration and lifecycle](../../services/sensecraft-gpu/README.md).
+
+The studio runs the project's training command and reads its task registry with
+`list-envs`. It uses the installed virtual environment's entry points when
+available and otherwise invokes them through `uv run`. The registry parser
+accepts mjlab's row-count exit status and keeps the rows for this robot.
+Local training on macOS uses the CPU. SSH training uses the remote host's
+device configuration.
+
+The training page lists runs and filters them by task, run name and status.
+The selected run owns the progress, logs and checkpoint actions in the detail pane.
+New training opens the SSH connection dialog. The local entry and a checkpoint
+handoff from Models open the configuration form for the local runtime.
+On macOS, opting to remember a cloud password stores it in Keychain. SSH
+commands reuse an authenticated control socket for the selected endpoint.
+A clean process exit marks a run completed. An explicit stop marks it stopped.
 
 A request becomes one never-restarting supervised process
 (`Supervisor::process`, `max_restarts: 0` — a crashed training run is a result,
@@ -280,21 +287,29 @@ at a time. History is one JSON record per job under the platform data directory
 start and again at stop; a record still marked running when this process does not
 own it is shown as interrupted. Checkpoints are the `model_<iteration>.pt` files
 in the newest run directory; over SSH that scan is an explicit request, not part
-of the one-second poll. In a local run, the live and history views can import
+of the one-second poll. For local and SSH jobs, the live and history views can import
 a listed checkpoint into the model library. The shell resolves its iteration
-against the saved job and passes the task and source path to the library.
+against the saved job and passes the task and source path to the library. SSH transfers stream into a temporary directory that is removed after import.
 
 ## Models and deployment
 
-The library is one directory under the app's data directory: one JSON record per
-model and the stored file itself. Identity is the SHA256, so importing the same
-bytes twice returns the same record and the hash the UI shows is the hash of the
-file on disk. An ONNX import passes the static gate before it is accepted; a
-`.pt` checkpoint is stored without a contract, because a torch file cannot be
-checked in Rust and the truth arrives when it is exported.
+On macOS the workbench can display the product thumbnail from an installed WonderRL app, falling back to the built-in Microduck illustration. The model page opens import and export dialogs from its header. The context action on an ONNX record opens Hub publishing. Advanced export options provide a project picker, checkpoint candidates, W&B input and a motion file. Runtime settings beside the project picker expose SSH and local command overrides. Import accepts a display name and an optional explicit simulation slot. Existing records without a slot retain task-based matching. The export dialog can discover the installed runtime’s tasks and browse checkpoints under a selected project’s logs/rsl_rl directory.
 
-A local export with an empty checkpoint path uses the selected checkpoint's
-stored library copy. An explicit path selects the input on the chosen target.
+When local export has no registered tasks, it offers the macOS ARM64 CPU runtime. The dialog shows the package size and installation folder before download. Studio resumes a partial transfer in that folder, checks the pinned size and SHA-256 before extraction, and syncs the locked environment offline using the bundled Python and uv. It publishes the project location after probing the environment. The export form then shows the installed tasks and retains the checkpoint and output fields. The same installed project is available to simulation and on the next launch.
+
+The library keeps one JSON record per model. Manual imports register the canonical
+local file path. A repeated path leaves its record intact. Equal bytes at two
+paths can have different names and slots. Removing a linked record preserves
+the user's file. Existing managed records, training transfers and exports keep
+their content-addressed files. The SHA256 records the bytes observed at import.
+ONNX imports pass the policy gate. Checkpoints acquire a policy contract on export.
+
+A local export with an empty checkpoint field resolves the selected library record.
+An explicit path selects the input on the chosen target. With an installed project
+interpreter and the default launcher, Studio runs the local export script in that
+environment. Otherwise it uses the configured uv executable.
+
+The export dialog also accepts a W&B entity/project/run through the repository script’s `--wandb-run-path` argument. An optional absolute save path receives a copy of the verified ONNX.
 
 Export runs the repository's own script:
 
@@ -310,7 +325,11 @@ back with `ssh cat` and imports it. Publishing runs
 environment already has (`hf auth login` or `HF_TOKEN`); the studio never asks
 for or stores a token. The URL the command prints is recorded on the model.
 
-Deployment has two paths and says which one it used. `policy.fetch` matches a
+An official Microduck is discovered by its Bluetooth service advertisement. Selecting a nearby robot opens the LAN session at its advertised IPv4 address on port 8443. Robots without a usable address remain visible and manual address entry stays available.
+
+For a WonderDuck running its model console, the deployment panel inspects the host on port 8090 and uploads the selected ONNX files into loaded slots. Each upload is checked against the device-side SHA256 and filename before advancing to the next slot. Official selections download the slot-specific ONNX from the WonderRL distribution server and validate it before upload. A failed readback stops the batch.
+
+For a Microduck robotd session opened from the sidebar, deployment has two paths. `policy.fetch` matches a
 published repo into the robot's own library — the path for a networked duck.
 Loading by an absolute path is for a duck that can see this filesystem (the
 simulation twin or a developer board); the panel shows the chosen file's SHA256
@@ -361,3 +380,7 @@ rendezvous beyond HF OAuth on publish, app auto-update, official-model download
 or bundling (a local WonderRL install is read in place), W&B export, in-app
 video, and multi-robot simulation. Each is `out`
 in `PARITY.md`; adding one starts with this page, not with a flag.
+
+### Nearby robot Wi-Fi setup
+
+The deployment connection dialog discovers robots by their BLE service. For a selected robot, Studio delegates status, network scan, join and label setup-code registration to the official desktop duckctl installed in ~/.local/bin or on PATH. No advertised IPv4 address is required. A returned IPv4 enables the existing LAN connection action.

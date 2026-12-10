@@ -34,3 +34,11 @@ impl Panel {
         }
     }
 }
+
+/// Consume a selection passed from the model details page when the destination mounts.
+pub fn take_model() -> Option<crate::api::ModelRecord> {
+    use leptos::prelude::*;
+    expect_context::<RwSignal<Option<crate::api::ModelRecord>>>()
+        .try_update_untracked(Option::take)
+        .flatten()
+}

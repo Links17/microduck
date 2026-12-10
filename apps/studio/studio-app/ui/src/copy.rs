@@ -334,6 +334,7 @@ pub struct TrainText {
     pub details: &'static str,
     pub open: &'static str,
     pub invalid: &'static str,
+    pub completed: &'static str,
 }
 
 /// The title bar's local profile.
@@ -771,6 +772,7 @@ const ZH: Catalog = Catalog {
         twin_hint: "启动 duck-body + robotd --sim，用于验证部署链路。",
     },
     train: TrainText {
+        completed: "已完成",
         target: "训练目标",
         local: "本机",
         ssh: "SSH",
@@ -797,9 +799,9 @@ const ZH: Catalog = Catalog {
         status: "训练状态",
         idle: "开始一次训练后，状态会出现在这里。",
         running: "运行中",
-        stopped: "已结束",
-        failed: "失败",
-        interrupted: "已中断",
+        stopped: "已停止",
+        failed: "训练失败",
+        interrupted: "历史状态不可恢复",
         iteration: "迭代",
         reward: "平均奖励",
         episode_length: "平均回合长度",
@@ -922,7 +924,7 @@ const ZH: Catalog = Catalog {
         PanelText {
             name: "训练",
             title: "训练一份策略",
-            summary: "在本机 NVIDIA 主机或通过 SSH 的远程主机上启动训练任务，并跟踪奖励曲线与检查点。",
+            summary: "在本机或通过 SSH 连接的远程主机上启动训练任务，并跟踪奖励曲线与检查点。",
         },
         PanelText {
             name: "模型",
@@ -1227,6 +1229,7 @@ const EN: Catalog = Catalog {
         twin_hint: "Starts duck-body + robotd --sim to check the deploy path.",
     },
     train: TrainText {
+        completed: "Completed",
         target: "Target",
         local: "This machine",
         ssh: "SSH",
@@ -1253,7 +1256,7 @@ const EN: Catalog = Catalog {
         status: "Training status",
         idle: "Start a run and its state appears here.",
         running: "Running",
-        stopped: "Finished",
+        stopped: "Stopped",
         failed: "Failed",
         interrupted: "Interrupted",
         iteration: "Iteration",
@@ -1378,7 +1381,7 @@ const EN: Catalog = Catalog {
         PanelText {
             name: "Train",
             title: "Train a policy",
-            summary: "Launch a training job on a local NVIDIA host or a remote host over SSH, then follow reward curves and checkpoints.",
+            summary: "Launch a training job locally or on a remote host over SSH, then follow reward curves and checkpoints.",
         },
         PanelText {
             name: "Models",

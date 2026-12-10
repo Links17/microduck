@@ -305,6 +305,96 @@ pub async fn robot_load_policy(
 }
 
 #[tauri::command]
+pub async fn model_checkpoint_candidates(
+    project: std::path::PathBuf,
+) -> Result<Vec<std::path::PathBuf>, CommandError> {
+    blocking(move || studio_runtime::training::project_checkpoints(&project)).await
+}
+
+#[tauri::command]
+pub fn export_runtime_folder() -> std::path::PathBuf {
+    crate::workspace::export_runtime_folder()
+}
+
+#[tauri::command]
+pub fn export_runtime_progress(
+    transfer: State<'_, std::sync::Arc<studio_runtime::export_runtime::Download>>,
+) -> Option<u8> {
+    transfer.progress()
+}
+
+#[tauri::command]
+pub fn export_runtime_pause(
+    transfer: State<'_, std::sync::Arc<studio_runtime::export_runtime::Download>>,
+) {
+    transfer.pause();
+}
+
+#[tauri::command]
+pub async fn export_runtime_install(
+    transfer: State<'_, std::sync::Arc<studio_runtime::export_runtime::Download>>,
+    location: std::path::PathBuf,
+) -> Result<Option<std::path::PathBuf>, CommandError> {
+    let transfer = transfer.inner().clone();
+    blocking(move || {
+        let Some(project) = studio_runtime::export_runtime::install(&location, &transfer)? else {
+            return Ok(None);
+        };
+        let dir = crate::workspace::data_dir();
+        let fail = |e: std::io::Error| {
+            studio_core::Error::with_code(ErrorCode::WorkspaceState, e.to_string())
+        };
+        std::fs::create_dir_all(&dir).map_err(fail)?;
+        let pointer = tempfile::NamedTempFile::new_in(&dir).map_err(fail)?;
+        serde_json::to_writer(pointer.as_file(), &location)
+            .map_err(std::io::Error::from)
+            .map_err(fail)?;
+        pointer
+            .persist(dir.join("export-location.json"))
+            .map_err(|e| fail(e.error))?;
+        Ok(Some(project))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn model_project_tasks(project: std::path::PathBuf) -> Result<Vec<String>, CommandError> {
+    blocking(move || studio_runtime::project_tasks(&project)).await
+}
+
+#[tauri::command]
+pub async fn model_choose_file(kind: studio_core::domain::ModelFileChoice) -> Option<String> {
+    use studio_core::domain::ModelFileChoice::*;
+    let dialog = rfd::AsyncFileDialog::new();
+    let file = match kind {
+        Import => {
+            dialog
+                .add_filter("Model", &["pt", "onnx"])
+                .pick_file()
+                .await
+        }
+        Checkpoint => dialog.add_filter("Checkpoint", &["pt"]).pick_file().await,
+        Motion => dialog.add_filter("Motion", &["npz"]).pick_file().await,
+        SaveOnnx => dialog.add_filter("ONNX", &["onnx"]).save_file().await,
+        Project => dialog.pick_folder().await,
+    };
+    file.map(|handle| handle.path().to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub async fn simulation_model_bytes(
+    state: State<'_, ModelState>,
+    id: String,
+) -> Result<tauri::ipc::Response, CommandError> {
+    let state = state.inner().clone();
+    blocking(move || {
+        let model = state.resolve(&id)?;
+        Ok(tauri::ipc::Response::new(std::fs::read(model.path)?))
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn models_list(
     state: State<'_, ModelState>,
     query: Option<String>,
@@ -317,9 +407,11 @@ pub async fn models_list(
 pub async fn model_import(
     state: State<'_, ModelState>,
     path: String,
+    name: Option<String>,
+    slot: Option<studio_core::domain::ModelSlot>,
 ) -> Result<ModelRecord, CommandError> {
     let state = state.inner().clone();
-    blocking(move || state.import(&path)).await
+    blocking(move || state.import_named(&path, name.as_deref(), slot)).await
 }
 
 #[tauri::command]
@@ -336,6 +428,16 @@ pub async fn training_import_checkpoint(
         models.import_checkpoint(&path, task)
     })
     .await
+}
+
+#[tauri::command]
+pub async fn model_set_slot(
+    state: State<'_, ModelState>,
+    id: String,
+    slot: studio_core::domain::ModelSlot,
+) -> Result<ModelRecord, CommandError> {
+    let state = state.inner().clone();
+    blocking(move || state.set_slot(&id, slot)).await
 }
 
 #[tauri::command]
@@ -390,6 +492,20 @@ pub async fn model_publish(
 ) -> Result<ModelRecord, CommandError> {
     let state = state.inner().clone();
     blocking(move || state.publish(&request)).await
+}
+
+#[tauri::command]
+pub async fn training_connect(
+    address: String,
+    port: u16,
+    user: String,
+    password: String,
+    remember: bool,
+) -> Result<String, CommandError> {
+    blocking(move || {
+        studio_runtime::training_ssh::connect(&address, port, &user, password, remember)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -609,4 +725,120 @@ pub async fn viewer_input(
 ) -> Result<(), CommandError> {
     let state = state.inner().clone();
     blocking(move || state.input(request)).await
+}
+
+#[tauri::command]
+pub async fn deployment_inspect(
+    host: String,
+    port: u16,
+) -> Result<Vec<studio_robot::deployment::DeviceModel>, CommandError> {
+    Ok(studio_robot::deployment::Console::connect(&host, port)
+        .await?
+        .models()
+        .await?)
+}
+
+#[tauri::command]
+pub async fn deployment_apply(
+    state: State<'_, ModelState>,
+    host: String,
+    port: u16,
+    slot: studio_core::domain::ModelSlot,
+    model_id: Option<String>,
+) -> Result<studio_robot::deployment::DeviceModel, CommandError> {
+    let _download;
+    let (path, hash) = if let Some(id) = model_id {
+        let record = state
+            .list(None)?
+            .into_iter()
+            .find(|r| r.id == id)
+            .ok_or_else(|| Error::with_code(ErrorCode::ModelInvalid, "model record not found"))?;
+        (state.path(&id)?, Some(record.sha256))
+    } else {
+        let (directory, path) =
+            blocking(move || studio_runtime::library::download_official_policy(slot)).await?;
+        _download = directory;
+        (path.to_string_lossy().into_owned(), None)
+    };
+    let key = slot.console_id();
+    Ok(studio_robot::deployment::Console::connect(&host, port)
+        .await?
+        .apply(key, Path::new(&path), hash.as_deref())
+        .await?)
+}
+
+#[tauri::command]
+pub async fn nearby_robots() -> Result<studio_robot::discovery::ScanReport, CommandError> {
+    Ok(studio_robot::discovery::scan().await?)
+}
+
+#[tauri::command]
+pub async fn robot_wifi(
+    name: String,
+    action: studio_robot::wifi::Action,
+    ssid: String,
+    password: String,
+    pin: String,
+    setup: String,
+) -> Result<studio_robot::wifi::Report, CommandError> {
+    Ok(studio_robot::wifi::run(name, action, ssid, password, pin, setup).await?)
+}
+
+fn gpu_client() -> studio_core::Result<studio_runtime::cloud::Client> {
+    studio_runtime::cloud::Client::from_file(
+        &crate::workspace::data_dir().join("sensecraft-gpu.json"),
+    )
+}
+#[tauri::command]
+pub async fn gpu_catalog() -> Result<studio_core::cloud::Catalog, CommandError> {
+    blocking(|| gpu_client()?.catalog()).await
+}
+#[tauri::command]
+pub async fn gpu_save_demonstration(
+    recording: studio_core::cloud::Demonstration,
+) -> Result<studio_core::cloud::DemonstrationId, CommandError> {
+    blocking(move || gpu_client()?.save_demonstration(&recording)).await
+}
+#[tauri::command]
+pub async fn gpu_plans() -> Result<Vec<studio_core::cloud::TeachingPlan>, CommandError> {
+    blocking(|| gpu_client()?.plans()).await
+}
+#[tauri::command]
+pub async fn gpu_resolve_plan(
+    goal: String,
+) -> Result<studio_core::cloud::TeachingPlan, CommandError> {
+    blocking(move || gpu_client()?.resolve_plan(&goal)).await
+}
+#[tauri::command]
+pub async fn gpu_save_plan(goal: String) -> Result<studio_core::cloud::TeachingPlan, CommandError> {
+    blocking(move || gpu_client()?.save_plan(&goal)).await
+}
+#[tauri::command]
+pub async fn gpu_jobs() -> Result<Vec<studio_core::cloud::Job>, CommandError> {
+    blocking(|| gpu_client()?.jobs()).await
+}
+#[tauri::command]
+pub async fn gpu_job(id: String) -> Result<studio_core::cloud::Job, CommandError> {
+    blocking(move || gpu_client()?.job(&id)).await
+}
+#[tauri::command]
+pub async fn gpu_submit(
+    spec: studio_core::cloud::Submission,
+) -> Result<studio_core::cloud::Job, CommandError> {
+    blocking(move || gpu_client()?.submit(&spec)).await
+}
+#[tauri::command]
+pub async fn gpu_cancel(id: String) -> Result<studio_core::cloud::Job, CommandError> {
+    blocking(move || gpu_client()?.cancel(&id)).await
+}
+#[tauri::command]
+pub async fn gpu_import(id: String, name: String) -> Result<ModelRecord, CommandError> {
+    blocking(move || {
+        gpu_client()?.import(
+            &id,
+            &name,
+            &studio_runtime::Library::new(crate::workspace::models_dir()),
+        )
+    })
+    .await
 }
