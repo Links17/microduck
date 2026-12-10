@@ -166,8 +166,9 @@ row. Local simulation runs the Pollen microduck_rl checkout selected by
 MICRODUCK_RL_ROOT, the repository field or the default ~/Documents/github/microduck_rl.
 The Studio data directory's policies/current contains the official Pollen policy set
 installed by scripts/seed-policies.sh. Imported models override individual slots.
-The official inference script selects its robot scene according to the policies,
-including a ball for kicking. Users can still provide an explicit scene.
+An explicit XML scene takes priority. With either kick slot bound, the inference
+script chooses its ball scene. Other runs use the lightweight apartment scene
+when the checkout provides it, or the inference script’s default otherwise.
 **Checkpoint
 simulation** is a single panel over the model library: one `.pt` record is
 resolved, its recorded task selects the policy slot, and the backend exports it
@@ -181,10 +182,12 @@ The **policy viewport** runs `infer_policy.py` under
 `src-tauri/resources/studio_viewer.py`. The bridge replaces
 `mujoco.viewer.launch_passive` with an offscreen `mujoco.Renderer` and replaces
 the terminal input with a JSON-line reader on the child's stdin. Frames travel
-to the app as top-down RGBA8 over a loopback TCP socket the Rust side opens
-before the child starts; the request for each frame is six doubles (orbit,
+to the app as JPEG over a loopback TCP socket the Rust side opens
+before the child starts; the bridge encodes them with Pillow, so the app never
+converts or encodes pixels and the socket carries the compressed size instead
+of width×height×4 bytes. The request for each frame is six doubles (orbit,
 pan, zoom, reset). The Rust side asks for the next frame as soon as the current
-one arrives, so the bridge renders while the app converts and encodes the frame
+one arrives, so the bridge renders while the app forwards the JPEG frame
 it just read. Only the first light casts shadows — each casting light renders
 the whole scene into a 4096² shadow map every frame, and a fill light's second
 shadow costs about as much as the rest of the frame. Driving, speed, pause,
